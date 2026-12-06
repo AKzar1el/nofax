@@ -17,7 +17,7 @@ function normalizeSecretKeyName(key) {
   // name without changing its appearance. Ignore them only for classification.
   const comparisonKey = key.normalize('NFKC')
     .replace(/\x1b\[[0-9;]{0,16}m/gu, '')
-    .replace(/[\u00ad\u034f\u061c\u115f\u1160\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe0e-\ufe0f\ufeff\uffa0]/gu, '');
+    .replace(/[\p{Default_Ignorable_Code_Point}\u2800]/gu, '');
 
   for (let index = 0; index < comparisonKey.length; index += 1) {
     const char = comparisonKey[index];
@@ -77,7 +77,7 @@ function normalizeUnicodeEscapedSecretKeys(text) {
   // Normalize only secret-key names, so the existing quoted-value redaction
   // handles them without decoding or exposing unrelated command content.
   return text.replace(
-    /(?<!\\)(\\*["'])((?:[A-Za-z0-9_./ \\-]|\\+u[0-9a-fA-F]{4}){1,64})\1(?=\s*[:=])/g,
+    /(?<!\\)(\\*["'])((?:[A-Za-z0-9_./ \\\-\p{Default_Ignorable_Code_Point}\u2800]|\\+u[0-9a-fA-F]{4}){1,64})\1(?=\s*[:=])/gu,
     (match, quote, key) => {
       if (!key.includes('\\u')) return match;
       const decoded = key.replace(/\\+u([0-9a-fA-F]{4})/g, (_escape, hex) => String.fromCharCode(Number.parseInt(hex, 16)));
@@ -150,13 +150,13 @@ function redactControlInterruptedSecretKeyText(text) {
 }
 
 function redactInvisibleSecretKeyText(text) {
-  const invisible = /[\u00ad\u034f\u061c\u115f\u1160\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe0e-\ufe0f\ufeff\uffa0]/u;
+  const invisible = /[\p{Default_Ignorable_Code_Point}\u2800]/u;
   if (!invisible.test(text)) return text;
 
   // Classify the original key before escaping its invisible marks for display.
   // Preserve that evidence while hiding the value in quoted and plain assignments.
   return text.replace(
-    /(["']?)([A-Za-z][A-Za-z0-9_.\/ \-\u00ad\u034f\u061c\u115f\u1160\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe0e-\ufe0f\ufeff\uffa0]{0,63})\1([ \t]*[:=][ \t]*)(?:(?:bearer|basic)[ \t]+(?:"(?:\\.|[^"\\\r\n])*"|'(?:\\.|[^'\\\r\n])*'|[^\s`,;&}\]]+)|"(?:\\.|[^"\\\r\n])*"|'(?:\\.|[^'\\\r\n])*'|[^\s`,;&}\]]+)/giu,
+    /(["']?)([A-Za-z][A-Za-z0-9_.\/ \-\p{Default_Ignorable_Code_Point}\u2800]{0,63})\1([ \t]*[:=][ \t]*)(?:(?:bearer|basic)[ \t]+(?:"(?:\\.|[^"\\\r\n])*"|'(?:\\.|[^'\\\r\n])*'|[^\s`,;&}\]]+)|"(?:\\.|[^"\\\r\n])*"|'(?:\\.|[^'\\\r\n])*'|[^\s`,;&}\]]+)/giu,
     (match, keyQuote, key, separator) => {
       if (!invisible.test(key) || !isSecretKey(key)) return match;
       const prefix = `${keyQuote}${key}${keyQuote}${separator}`;
@@ -931,7 +931,7 @@ function redactSecretText(value) {
   // Commands may embed a JSON string containing another serialized JSON object,
   // such as \"api_key\":\"value\". Redact escaped credential fields too.
   redacted = redacted.replace(
-    /(?<!\\)(\\+")([A-Za-z][A-Za-z0-9_./ \\-\u00ad\u034f\u061c\u115f\u1160\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe0e-\ufe0f\ufeff\uffa0]{0,63})\1(\s*[:=]\s*)\1[\s\S]*?(?<!\\)\1/g,
+    /(?<!\\)(\\+")([A-Za-z][A-Za-z0-9_./ \\\-\p{Default_Ignorable_Code_Point}\u2800]{0,63})\1(\s*[:=]\s*)\1[\s\S]*?(?<!\\)\1/gu,
     (match, quote, key, separator) => isSecretKey(key)
       ? quote + key + quote + separator + quote + '[REDACTED]' + quote
       : match

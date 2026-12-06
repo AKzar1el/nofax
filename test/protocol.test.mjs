@@ -1008,6 +1008,31 @@ test('redacts blank-filler credential keys in nested escaped JSON strings', () =
   }
 });
 
+test('redacts default-ignorable characters inside credential keys across preview formats', () => {
+  const marker = 'NOFAX_SYNTHETIC_IGNORABLE_CREDENTIAL';
+  for (const cp of [0x180b, 0x180c, 0x180d, 0x180f, 0xfe00, 0xfe0d, 0xe0100, 0xe0061]) {
+    const invisible = String.fromCodePoint(cp);
+    const key = `to${invisible}ken`;
+    const object = { [key]: marker, [`category${invisible}Name`]: 'safe detail' };
+    const payload = JSON.stringify(object);
+    const escapedKey = [...Array(invisible.length).keys()].map((i) =>
+      '\\u' + invisible.charCodeAt(i).toString(16).padStart(4, '0')).join('');
+    const escapedPayload = payload.replace(invisible, escapedKey);
+    assert.equal(redactAndBound(object)[key], '[REDACTED]', `structured U+${cp.toString(16)}`);
+    assert.equal(redactAndBound(object)[`category${invisible}Name`], 'safe detail');
+    for (const input of [
+      payload, escapedPayload, JSON.stringify(payload),
+      `command ${JSON.stringify(payload)}`, `command ${JSON.stringify(escapedPayload)}`,
+      `${key}=${marker} note="safe detail"`
+    ]) {
+      for (const output of [redactAndBound(input), buildAgentSummary({ toolInput: { command: input } })]) {
+        assert.equal(output.includes(marker), false, `U+${cp.toString(16)} credential leaked`);
+        assert.match(output, /safe detail/, 'unrelated context remains readable');
+      }
+    }
+  }
+});
+
 test('redacts hosted Git personal access tokens without hiding adjacent metadata', () => {
   const marker = 'NOFAX_SYNTHETIC_PAT_CREDENTIAL';
   const input = {
