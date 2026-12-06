@@ -1060,9 +1060,24 @@ function randomBase64Url(bytes) {
   return randomBytes(bytes).toString('base64url');
 }
 
+const summarySegmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+
+function graphemeSliceEnd(text, end) {
+  for (const { segment, index } of summarySegmenter.segment(text)) {
+    if (index + segment.length > end) return index;
+  }
+  return text.length;
+}
+
 function safeSliceEnd(text, end) {
-  const previous = text.charCodeAt(end - 1);
-  return previous >= 0xD800 && previous <= 0xDBFF ? end - 1 : end;
+  end = graphemeSliceEnd(text, end);
+  // Serialized summaries may double the backslash in a visible control
+  // escape. Keep the entire spelling intact, including those backslashes.
+  for (const match of text.matchAll(/(?<!\\)\\+u(?:[0-9a-fA-F]{4}|\{[0-9a-fA-F]{1,6}\})/g)) {
+    if (match.index >= end) break;
+    if (match.index + match[0].length > end) return graphemeSliceEnd(text, match.index);
+  }
+  return end;
 }
 
 function escapeDisplayControls(text) {

@@ -1776,6 +1776,34 @@ test('summary truncation never splits astral Unicode', () => {
   }
 });
 
+test('approval summary truncation preserves complete graphemes and visible control escapes', () => {
+  const marker = '\u2026[truncated]';
+  for (const sequence of ['e\u0301', '\u{1f469}\u200d\u{1f4bb}', '\u{1f1f8}\u{1f1ee}', '\u202e']) {
+    const tail = 'z'.repeat(100);
+    const rendered = redactAndBound(sequence);
+    assert.equal(redactAndBound('a'.repeat(499) + sequence + tail), 'a'.repeat(499) + marker);
+    assert.equal(redactAndBound('a'.repeat(500 - rendered.length) + sequence + tail),
+      'a'.repeat(500 - rendered.length) + rendered + marker);
+
+    const baseInput = { first: 'a'.repeat(500), second: 'b'.repeat(500), third: sequence };
+    const serialized = JSON.stringify(redactAndBound(baseInput), null, 2);
+    const encoded = JSON.stringify(rendered).slice(1, -1);
+    const offset = serialized.indexOf(encoded);
+    const padding = 1399 - offset;
+    assert.ok(padding > 0 && padding + sequence.length + tail.length < 500);
+    assert.equal(buildAgentSummary({ toolInput: { ...baseInput, third: 'c'.repeat(padding) + sequence + tail } }),
+      'Request:\n' + serialized.slice(0, offset) + 'c'.repeat(padding) + '\n' + marker);
+
+    const base = { source: 's'.repeat(500), toolName: 't'.repeat(500), cwd: 'c'.repeat(500), message: 'm'.repeat(500) };
+    const initial = buildAgentSummary({ ...base, toolInput: { note: sequence } });
+    const start = initial.indexOf(encoded);
+    const finalPadding = 2185 - start;
+    assert.ok(finalPadding > 0 && finalPadding + sequence.length + tail.length < 500);
+    assert.equal(buildAgentSummary({ ...base, toolInput: { note: 'x'.repeat(finalPadding) + sequence + tail } }),
+      initial.slice(0, start) + 'x'.repeat(finalPadding) + '\n' + marker);
+  }
+});
+
 test('redacts embedded private-key blocks without hiding public certificate blocks', () => {
   const marker = 'NOFAX_PRIVATE_KEY_SECRET_CANARY_XYZ';
   const result = redactAndBound({
