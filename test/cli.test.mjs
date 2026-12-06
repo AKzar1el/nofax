@@ -735,6 +735,34 @@ test('Claude hook bounds inflated error diagnostics and still requests native ap
   assert.match(fallback, /native approval/i);
 });
 
+test('unsupported hook adapters fail before consuming stdin or reading config', async () => {
+  for (const adapter of ['unsupported', 'SYNTHETIC_PRIVATE_ADAPTER_20261206']) {
+    const stdout = capture();
+    const stderr = capture();
+    let stdinReads = 0;
+    let configReads = 0;
+    const code = await runCli(['hook', adapter], {
+      stdout,
+      stderr,
+      stdinStream: {
+        [Symbol.asyncIterator]() {
+          stdinReads += 1;
+          throw new Error('STDIN_MUST_NOT_BE_READ');
+        }
+      },
+      loadConfigImpl: async () => {
+        configReads += 1;
+        throw new Error('CONFIG_MUST_NOT_BE_READ');
+      }
+    });
+    assert.equal(code, 1);
+    assert.equal(stdinReads, 0, 'invalid adapter must not wait for hook input');
+    assert.equal(configReads, 0);
+    assert.equal(stdout.read(), '');
+    assert.equal(stderr.read(), 'nofax: NOFAX_HOOK_UNSUPPORTED\n');
+  }
+});
+
 test('hook approval errors cannot inject terminal controls into fallback diagnostics', async () => {
   const stdout = capture();
   const stderr = capture();
@@ -1356,6 +1384,6 @@ test('CLI diagnostics never echo unrecognized argument values or tokens', async 
     assert.match(stderr.read(), new RegExp(errorCode));
     assert.doesNotMatch(stderr.read(), new RegExp(marker));
     assert.equal(stdout.read(), '');
-    assert.equal(sideEffects, args[0] === 'hook' ? 1 : 0);
+    assert.equal(sideEffects, 0);
   }
 });
