@@ -310,6 +310,33 @@ test('local ntfy exposes variation selectors hidden in words but keeps emoji var
   assert.equal(payload.actions[1].label, 'Allo\\ufe0fw');
 });
 
+test('phone notices and choices expose non-emoji BMP variation selectors in words', async () => {
+  for (let point = 0xfe00; point <= 0xfe0d; point += 1) {
+    const selector = String.fromCharCode(point);
+    const escaped = `\\u${point.toString(16)}`;
+    const label = `De${selector}ny`;
+    const hanVariant = `\u3402${selector}`;
+    let payload;
+    const remote = await createRemoteRequest({
+      config,
+      title: label,
+      message: `${label} ${hanVariant}`,
+      options: ['Deny', label, hanVariant],
+      fetchImpl: async (_url, init) => {
+        payload = JSON.parse(init.body);
+        return jsonResponse({ id: 'synthetic' });
+      }
+    });
+    assert.equal(payload.title, `De${escaped}ny`);
+    assert.equal(payload.message, `De${escaped}ny ${hanVariant}`);
+    assert.deepEqual(payload.actions.map((action) => action.label), [
+      'Deny', `De${escaped}ny`, `\u3402${escaped}`
+    ]);
+    assert.deepEqual(payload.actions.map((action) => JSON.parse(action.body).decision), ['Deny', label, hanVariant]);
+    assert.deepEqual(remote.allowed, ['Deny', label, hanVariant]);
+  }
+});
+
 test('notification titles and messages expose supplementary invisible controls without hiding legitimate flags or Han IVS', async () => {
   const selector = String.fromCodePoint(0xe0100);
   const tagLetter = String.fromCodePoint(0xe0061);

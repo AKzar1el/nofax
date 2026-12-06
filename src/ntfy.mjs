@@ -49,6 +49,11 @@ function visibleNotificationTitle(value) {
 }
 
 function visibleNotificationCharacter(character, characters, index) {
+  if (/[\ufe00-\ufe0d]/u.test(character)) {
+    // Keep Han variants in notices, but expose selectors hidden in ordinary words.
+    if (/\p{Unified_Ideograph}/u.test(characters[index - 1] ?? '')) return character;
+    return `\\u${character.codePointAt(0).toString(16).padStart(4, '0')}`;
+  }
   if (character === '\ufe0e' || character === '\ufe0f') {
     // Keep genuine emoji presentation and keycap sequences, not invisible
     // variation selectors inserted into ordinary approval words.
@@ -78,6 +83,10 @@ function visibleNotificationCharacter(character, characters, index) {
 
 function visibleActionCharacter(character, characters, index) {
   if (character === '\n') return '\\u000a';
+  // Phones may not render standardized variation sequences distinctly.
+  if (/[\ufe00-\ufe0d]/u.test(character)) {
+    return `\\u${character.codePointAt(0).toString(16).padStart(4, '0')}`;
+  }
   // Expose invisible supplementary variation selectors in approval words too.
   if (character === '\u{e0001}' ||
       /[\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/u.test(character)) {

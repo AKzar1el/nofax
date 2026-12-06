@@ -248,6 +248,24 @@ describe("remote ntfy publisher", () => {
     expect(payload?.message).toBe("De\\ufe0fny ❤️ 1\ufe0f\u20e3");
   });
 
+  it("exposes non-emoji BMP variation selectors in words while retaining Han variants", async () => {
+    for (let point = 0xfe00; point <= 0xfe0d; point += 1) {
+      const selector = String.fromCharCode(point);
+      const escaped = `\\u${point.toString(16)}`;
+      const label = `De${selector}ny`;
+      const hanVariant = `\u3402${selector}`;
+      let payload: { title: string; message: string } | undefined;
+      const fetchImpl = (async (_url: RequestInfo | URL, init?: RequestInit) => {
+        payload = JSON.parse(String(init?.body));
+        return new Response("ok", { status: 200 });
+      }) as typeof fetch;
+
+      await publishNotification({ env: env(), title: label, message: `${label} ${hanVariant}`, fetchImpl });
+      expect(payload?.title).toBe(`De${escaped}ny`);
+      expect(payload?.message).toBe(`De${escaped}ny ${hanVariant}`);
+    }
+  });
+
   it("exposes blank filler glyphs in phone notices", async () => {
     let payload: { title: string; message: string } | undefined;
     const fetchImpl = (async (_url: RequestInfo | URL, init?: RequestInit) => {

@@ -24,6 +24,11 @@ function visibleNotificationText(value: string): string {
   // Match the CLI's visible-text rules, including supplementary controls.
   const characters = [...value];
   const visibleCharacter = (character: string, index: number): string => {
+    if (/[\ufe00-\ufe0d]/u.test(character)) {
+      // Match the CLI: retain Han variants, expose selectors in ordinary words.
+      if (/\p{Unified_Ideograph}/u.test(characters[index - 1] ?? "")) return character;
+      return `\\u${character.codePointAt(0)!.toString(16).padStart(4, "0")}`;
+    }
     if (/[\u{e0001}\u{e0020}-\u{e007f}]/u.test(character) ||
         (/[\u{e0100}-\u{e01ef}]/u.test(character) &&
           !/\p{Unified_Ideograph}/u.test(characters[index - 1] ?? ""))) {
