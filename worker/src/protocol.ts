@@ -25,9 +25,28 @@ export async function hashCallbackToken(token: string): Promise<string> {
     .join("");
 }
 
-function safeSliceEnd(text: string, end: number): number {
-  const previous = text.charCodeAt(end - 1);
-  return previous >= 0xd800 && previous <= 0xdbff ? end - 1 : end;
+const textSegmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
+function graphemeSliceEnd(text: string, end: number): number {
+  for (const { segment, index } of textSegmenter.segment(text)) {
+    if (index + segment.length > end) return index;
+  }
+  return text.length;
+}
+
+export function safeTextSliceEnd(text: string, end: number): number {
+  end = graphemeSliceEnd(text, end);
+  // Escaped invisible controls are ASCII graphemes, but a partial escape
+  // would obscure the original control. Only inspect the cut boundary.
+  const start = Math.max(0, end - 9);
+  const window = text.slice(start, end + 9);
+  for (const match of window.matchAll(/\\u(?:[0-9a-fA-F]{4}|\{[0-9a-fA-F]{1,6}\})/g)) {
+    const offset = start + match.index;
+    if (offset < end && offset + match[0].length > end) {
+      return graphemeSliceEnd(text, offset);
+    }
+  }
+  return end;
 }
 
 export function isWellFormedText(text: string): boolean {
@@ -52,8 +71,8 @@ export function boundText(value: unknown, max: number, name: string): string {
   if (!isWellFormedText(text)) throw new Error(`NOFAX_${name}_INVALID_UTF8`);
   if (text.length <= max) return text;
   const marker = "…[truncated]";
-  if (max <= marker.length) return text.slice(0, safeSliceEnd(text, max));
-  const end = safeSliceEnd(text, max - marker.length);
+  if (max <= marker.length) return text.slice(0, safeTextSliceEnd(text, max));
+  const end = safeTextSliceEnd(text, max - marker.length);
   return `${text.slice(0, end)}${marker}`;
 }
 

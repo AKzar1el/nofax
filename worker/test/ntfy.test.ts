@@ -310,6 +310,38 @@ describe("remote ntfy publisher", () => {
     expect(payload?.message).not.toContain("\u202e");
   });
 
+  it("preserves whole graphemes and visible control escapes at both notification limits", async () => {
+    const sent: { title: string; message: string }[] = [];
+    const fetchImpl = (async (_url: RequestInfo | URL, init?: RequestInit) => {
+      sent.push(JSON.parse(String(init?.body)));
+      return new Response("ok", { status: 200 });
+    }) as typeof fetch;
+    const marker = "\u2026[truncated]";
+    const joined = "\u{1f469}\u200d\u{1f4bb}";
+    const bytePrefix = "\u754c".repeat(1359);
+    const tail = "z".repeat(30);
+
+    await publishNotification({
+      env: env(), title: "a".repeat(106) + joined + tail,
+      message: bytePrefix + joined + tail, fetchImpl
+    });
+    await publishNotification({
+      env: env(), title: "a".repeat(107) + "\u202e" + tail,
+      message: bytePrefix + "\u202e" + tail, fetchImpl
+    });
+
+    expect(sent[0]).toEqual(expect.objectContaining({
+      title: "a".repeat(106) + marker, message: bytePrefix + marker
+    }));
+    expect(sent[1]).toEqual(expect.objectContaining({
+      title: "a".repeat(107) + marker, message: bytePrefix + marker
+    }));
+    for (const { title, message } of sent) {
+      expect(title.length).toBeLessThanOrEqual(120);
+      expect(new TextEncoder().encode(message).byteLength).toBeLessThanOrEqual(4096);
+    }
+  });
+
   it("adds a configured Worker ntfy bearer token only to the HTTPS publishing request", async () => {
     const secret = "tk_synthetic_worker_ntfy_token_123456";
     let url = "";

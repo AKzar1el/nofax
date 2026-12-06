@@ -1,5 +1,5 @@
 import type { Env } from "./env";
-import { boundText } from "./protocol";
+import { boundText, safeTextSliceEnd } from "./protocol";
 
 type FetchLike = typeof fetch;
 
@@ -80,15 +80,15 @@ function boundNtfyMessage(value: string): string {
 
   const marker = "…[truncated]";
   const maxContentBytes = MAX_NTFY_MESSAGE_BYTES - encoder.encode(marker).byteLength;
-  const characters: string[] = [];
   let bytes = 0;
-  for (const character of text) {
-    const characterBytes = encoder.encode(character).byteLength;
-    if (bytes + characterBytes > maxContentBytes) break;
-    characters.push(character);
-    bytes += characterBytes;
+  let end = 0;
+  for (const { segment } of notificationSegmenter.segment(text)) {
+    const segmentBytes = encoder.encode(segment).byteLength;
+    if (bytes + segmentBytes > maxContentBytes) break;
+    bytes += segmentBytes;
+    end += segment.length;
   }
-  return characters.join("") + marker;
+  return text.slice(0, safeTextSliceEnd(text, end)) + marker;
 }
 
 function serverUrl(env: Env): string {
