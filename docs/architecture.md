@@ -4,8 +4,8 @@
 
 Nofax has two deliberately different surfaces:
 
-- **Local Nofax 0.2:** a provider-neutral human-interaction bridge for coding agents and automations. It can notify a phone and return explicit human decisions through ntfy.
-- **Remote Worker 0.3:** an optional self-deployed Cloudflare MCP endpoint for one-way phone notifications plus read-only inspection of existing durable request state.
+- **Local Nofax:** a provider-neutral human-interaction bridge for coding agents and automations. It can notify a phone and return explicit human decisions through ntfy.
+- **Remote Worker:** an optional self-deployed Cloudflare MCP endpoint for one-way phone notifications plus read-only inspection of existing durable request state.
 
 The remote Worker is intentionally not a remote approval transport. It can publish one-way ntfy notifications, but it has no human-response callback route.
 
@@ -27,7 +27,7 @@ Local interactive path
 agent / local MCP host
         |
         v
-   Nofax 0.2
+   Local Nofax
         |
         v
       ntfy
@@ -44,7 +44,7 @@ remote MCP client
         |
         | authenticated Streamable HTTP
         v
-Cloudflare Worker 0.3
+Remote Worker
         |
         +---- nofax_notify ----------> ntfy ----------> phone
         |
