@@ -2119,6 +2119,19 @@ test('requestChoice confirms reserved option words as choices rather than approv
   assert.doesNotMatch(published[1].title, /Approved/);
 });
 
+test('requestChoice rejects a refinement shortcut before publishing fixed choices', async () => {
+  let fetchCalls = 0;
+  await assert.rejects(() => requestChoice({
+    config,
+    title: 'Pick',
+    message: 'Choose',
+    options: ['ship', 'wait'],
+    includeRefine: true,
+    fetchImpl: async () => { fetchCalls += 1; throw new Error('unexpected fetch'); }
+  }), /NOFAX_CHOICE_REFINEMENT_UNSUPPORTED/);
+  assert.equal(fetchCalls, 0);
+});
+
 test('requestChoice accepts refine as an ordinary choice value without refinement text', async () => {
   let requestId;
   let now = 0;
