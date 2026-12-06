@@ -1223,6 +1223,11 @@ export function parseResponseMessage(message, authority) {
         !value.isWellFormed() || decisions.has(value)) return null;
     decisions.add(value);
   }
+  // An explicitly typed authority must agree with the decisions it grants.
+  // Preserve the untyped form for existing direct JavaScript callers.
+  if (kind !== undefined && !['approval', 'choice', 'refinement'].includes(kind)) return null;
+  if (kind === 'approval' && [...decisions].some((value) => !['allow', 'deny', 'refine'].includes(value))) return null;
+  if (kind === 'refinement' && (decisions.size !== 1 || !decisions.has('refine'))) return null;
   let parsed;
   try {
     parsed = JSON.parse(message);

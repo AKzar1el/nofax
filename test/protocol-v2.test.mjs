@@ -29,6 +29,22 @@ test('parseResponseMessage accepts refinement text', () => {
   assert.deepEqual(result, { decision: 'refine', text: 'make it shorter' });
 });
 
+test('parseResponseMessage rejects decision authority incompatible with its explicit kind', () => {
+  const requestId = 'nfx_test';
+  const parse = (decision, kind, allowed, text) => parseResponseMessage(
+    JSON.stringify({ v: 1, requestId, decision, text }), { requestId, kind, allowed }
+  );
+
+  assert.equal(parse('allow', 'unknown', ['allow']), null);
+  assert.equal(parse('deploy', 'approval', ['deploy']), null);
+  assert.equal(parse('allow', 'approval', ['allow', 'deploy']), null);
+  assert.equal(parse('allow', 'refinement', ['allow']), null);
+  assert.equal(parse('refine', 'refinement', ['refine', 'deny'], 'shorter'), null);
+  assert.deepEqual(parse('allow', 'approval', ['allow', 'deny']), { decision: 'allow' });
+  assert.deepEqual(parse('deploy', 'choice', ['deploy']), { decision: 'deploy' });
+  assert.deepEqual(parse('refine', 'refinement', ['refine'], 'shorter'), { decision: 'refine', text: 'shorter' });
+});
+
 test('parseResponseMessage rejects ill-formed UTF-16 in human refinement text', () => {
   for (const surrogate of ['\ud800', '\udc00']) {
     // Escaped surrogate sequences are syntactically valid JSON but not valid text.
