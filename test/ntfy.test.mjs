@@ -1227,6 +1227,35 @@ test('pollRemoteResponse cancels a locked response body when reading times out',
   assert.equal(response.body.locked, false, 'timed-out streams must release the reader lock');
 });
 
+test('pollRemoteResponse cancels an unread stream after malformed UTF-8', async () => {
+  let cancelled = 0;
+  const requestId = 'synthetic-request-id';
+  const line = JSON.stringify({
+    event: 'message',
+    message: JSON.stringify({ v: 1, requestId, decision: 'allow' })
+  }) + '\n';
+  const response = new Response(new ReadableStream({
+    start(controller) {
+      controller.enqueue(new TextEncoder().encode(line));
+      controller.enqueue(Uint8Array.of(0xff));
+    },
+    pull() { return new Promise(() => {}); },
+    cancel() { cancelled += 1; }
+  }));
+
+  await assert.rejects(pollRemoteResponse({
+    config,
+    responseTopic: 'nofax_r_synthetic_private_response_capability',
+    requestId,
+    allowed: ['allow', 'deny'],
+    kind: 'approval',
+    timeoutMs: 1000,
+    fetchImpl: async () => response
+  }), /NOFAX_NTFY_POLL_NETWORK/);
+  assert.equal(cancelled, 1, 'a decoding failure must cancel the unread body');
+  assert.equal(response.body.locked, false, 'a decoding failure must release the reader lock');
+});
+
 test('a timed-out partial poll stream cannot return a buffered approval', async () => {
   let cancelled = 0;
   const requestId = 'synthetic-request-id';

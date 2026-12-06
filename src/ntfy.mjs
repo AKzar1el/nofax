@@ -525,12 +525,16 @@ async function readPollText(response, signal) {
       if (done) return text + decoder.decode();
       // Bound raw transport bytes before decoding or parsing untrusted NDJSON.
       if (!ArrayBuffer.isView(value) || value.byteLength > MAX_NTFY_POLL_RESPONSE_BYTES - totalBytes) {
-        cancel();
         throw new Error('NOFAX_NTFY_POLL_BODY_TOO_LARGE');
       }
       totalBytes += value.byteLength;
       text += decoder.decode(value, { stream: true });
     }
+  } catch (error) {
+    // A fatal decode or read failure may leave unread bytes on the connection.
+    // Dispose of the body before releasing its reader, without delaying failure.
+    cancel();
+    throw error;
   } finally {
     signal?.removeEventListener('abort', cancel);
     reader.releaseLock();
