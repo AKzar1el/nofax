@@ -193,10 +193,10 @@ export async function initConfig({ home, env, server, topic, timeoutSeconds, for
 
   const config = validateConfig({
     version: 1,
-    // Only omission permits fallback; an explicit null is not a destination.
+    // Only omission permits fallback; explicit null values are invalid overrides.
     server: server === undefined ? (savedConfig?.server ?? DEFAULT_SERVER) : server,
-    topic: topic ?? createPhoneTopic(),
-    timeoutSeconds: timeoutSeconds ?? savedConfig?.timeoutSeconds ?? DEFAULT_TIMEOUT_SECONDS
+    topic: topic === undefined ? createPhoneTopic() : topic,
+    timeoutSeconds: timeoutSeconds === undefined ? (savedConfig?.timeoutSeconds ?? DEFAULT_TIMEOUT_SECONDS) : timeoutSeconds
   });
   await mkdir(root, { recursive: true, mode: 0o700 });
   const path = join(root, 'config.json');

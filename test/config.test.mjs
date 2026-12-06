@@ -178,6 +178,33 @@ test('first initialization rejects an explicit null server rather than using the
   assert.equal((await initConfig({ home })).server, 'https://ntfy.sh');
 });
 
+test('explicit null topic or timeout cannot silently create or rotate a configuration', async (t) => {
+  const home = await mkdtemp(join(tmpdir(), 'nofax-config-null-options-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const invalidOptions = [
+    [{ topic: null }, /NOFAX_TOPIC_INVALID/],
+    [{ timeoutSeconds: null }, /NOFAX_TIMEOUT_INVALID/]
+  ];
+  for (const [options, error] of invalidOptions) {
+    await assert.rejects(() => initConfig({ home, ...options }), error);
+    assert.deepEqual(await readdir(home), []);
+  }
+
+  const original = await initConfig({ home, server: 'https://private.example.invalid', timeoutSeconds: 725 });
+  const path = join(home, 'config.json');
+  const saved = await readFile(path, 'utf8');
+  for (const [options, error] of invalidOptions) {
+    await assert.rejects(() => initConfig({ home, force: true, ...options }), error);
+    assert.equal(await readFile(path, 'utf8'), saved);
+    assert.deepEqual(await readdir(home), ['config.json']);
+  }
+
+  const rotated = await initConfig({ home, force: true, topic: undefined, timeoutSeconds: undefined });
+  assert.notEqual(rotated.topic, original.topic);
+  assert.equal(rotated.server, original.server);
+  assert.equal(rotated.timeoutSeconds, original.timeoutSeconds);
+});
+
 test('force recovery of unsupported saved config version requires explicit server', async (t) => {
   const home = await mkdtemp(join(tmpdir(), 'nofax-config-version-private-'));
   t.after(() => rm(home, { recursive: true, force: true }));
