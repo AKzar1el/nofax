@@ -583,6 +583,36 @@ test('non-refinement terminal decisions reject unexpected private text', async (
   );
 });
 
+test('a choice named refine cannot persist or expose private refinement text', async (t) => {
+  const root = await home(t);
+  const request = { ...pending, kind: 'choice', allowed: ['refine', 'skip'] };
+  const resolvedAt = '2026-09-09T18:01:00.000Z';
+  const response = { decision: 'refine', text: 'unexpected private content' };
+  await savePendingRequest({ home: root, request });
+
+  await assert.rejects(
+    resolveRequest({ home: root, requestId: request.requestId, response, resolvedAt }),
+    /NOFAX_REQUEST_TEXT_INVALID/
+  );
+  assert.deepEqual(await loadRequest({ home: root, requestId: request.requestId }), request);
+
+  const corrupt = { ...request, status: 'resolved', resolvedAt, ...response };
+  const projection = join(root, 'requests', `${request.requestId}.json`);
+  const terminal = join(root, 'requests', `${request.requestId}.terminal.json`);
+  await writeFile(terminal, JSON.stringify(corrupt), 'utf8');
+  await assert.rejects(loadRequest({ home: root, requestId: request.requestId }), /NOFAX_REQUEST_TEXT_INVALID/);
+  await unlink(terminal);
+  await writeFile(projection, JSON.stringify(corrupt), 'utf8');
+  await assert.rejects(loadRequest({ home: root, requestId: request.requestId }), /NOFAX_REQUEST_TEXT_INVALID/);
+  await writeFile(projection, JSON.stringify(request), 'utf8');
+
+  const valid = await resolveRequest({
+    home: root, requestId: request.requestId, response: { decision: 'refine' }, resolvedAt
+  });
+  assert.equal(valid.decision, 'refine');
+  assert.equal('text' in valid, false);
+});
+
 test('terminal resolution keeps the original projection pending and persists the sidecar winner', async (t) => {
   const root = await home(t);
   await savePendingRequest({ home: root, request: pending });
