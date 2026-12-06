@@ -95,9 +95,14 @@ function publicRequest(request) {
   return result;
 }
 
+const notificationGraphemeSegmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+
 function safeSliceEnd(text, end) {
-  const previous = text.charCodeAt(end - 1);
-  return previous >= 0xD800 && previous <= 0xDBFF ? end - 1 : end;
+  // Keep the original display cluster intact before the ntfy renderer sees it.
+  for (const { segment, index } of notificationGraphemeSegmenter.segment(text)) {
+    if (index + segment.length > end) return index;
+  }
+  return text.length;
 }
 
 function validateText(value, name, max = 2200) {

@@ -341,6 +341,28 @@ test('approval marks truncated title and message before remote publication', asy
   assert.match(publishedInput.message, /…\[truncated\]$/);
 });
 
+test('MCP notification truncation never splits a human-visible grapheme', async () => {
+  const notifications = [];
+  const handlers = makeHandlers({ onNotify: (input) => notifications.push(input) });
+  const cases = [
+    { cluster: 'e\u0301', available: 1 },
+    { cluster: '\u{1F1F8}\u{1F1EE}', available: 2 },
+    { cluster: '\u{1F469}\u200d\u{1F4BB}', available: 3 }
+  ];
+
+  for (const { cluster, available } of cases) {
+    const titlePrefix = 't'.repeat(106 - available);
+    const messagePrefix = 'm'.repeat(2186 - available);
+    await handlers.notify({
+      title: titlePrefix + cluster + 'z'.repeat(30),
+      message: messagePrefix + cluster + 'z'.repeat(30)
+    });
+    const input = notifications.at(-1);
+    assert.equal(input.title, titlePrefix + '\u2026[truncated]');
+    assert.equal(input.message, messagePrefix + '\u2026[truncated]');
+  }
+});
+
 test('wait returns pending and repeats the mandatory wait contract when no phone response exists', async (t) => {
   const home = await makeHome(t);
   const handlers = makeHandlers({ home });
