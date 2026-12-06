@@ -492,6 +492,13 @@ export async function createRemoteRequest({
   return remote;
 }
 
+function snapshotAllowedDecisions(allowed) {
+  if (!Array.isArray(allowed) || allowed.length < 1 || allowed.length > 3) return null;
+  // Preserve invalid sparse slots rather than promoting inherited values to authority.
+  return Array.from({ length: allowed.length }, (_, index) =>
+    Object.hasOwn(allowed, index) ? allowed[index] : undefined);
+}
+
 function parseNtfyPoll(text, requestId, allowed, kind) {
   for (const line of text.split(/\r?\n/)) {
     if (!line.trim()) continue;
@@ -556,6 +563,7 @@ async function readPollText(response, signal) {
 
 export async function pollRemoteResponse({ config, responseTopic, requestId, allowed, kind, timeoutMs, fetchImpl = fetch }) {
   const server = normalizeServer(config.server);
+  const decisionAuthority = snapshotAllowedDecisions(allowed);
   // Direct callers need not use a generated NoFax topic, but the response
   // capability must remain one literal path segment (including saved topics).
   if (typeof responseTopic !== 'string' || responseTopic.length === 0 ||
@@ -616,7 +624,7 @@ export async function pollRemoteResponse({ config, responseTopic, requestId, all
     // Cancellation can finish a partial read just before the timeout promise.
     // Never parse that partial body as a human decision after the deadline.
     if (text === POLL_TIMEOUT || controller?.signal.aborted) return null;
-    return parseNtfyPoll(text, requestId, allowed, kind);
+    return parseNtfyPoll(text, requestId, decisionAuthority, kind);
   } finally {
     if (timeoutId !== undefined) clearTimeout(timeoutId);
   }
@@ -691,6 +699,10 @@ export async function waitRemoteResponse({
   // deadline validation. Reject zero/overflow intervals before any polling.
   validateTimeoutMs(timeoutMs, 'NOFAX_DECISION_TIMEOUT_INVALID');
   validateTimeoutMs(pollIntervalMs, 'NOFAX_POLL_INTERVAL_INVALID');
+  // A response capability and its allowed decisions belong to the initial wait,
+  // even when a direct caller rotates configuration between polls.
+  const transportConfig = { server: normalizeServer(config.server) };
+  const decisionAuthority = snapshotAllowedDecisions(allowed);
   // Wall-clock corrections must not extend an unattended human approval wait.
   // Preserve injected virtual clocks used by existing integration callers.
   const elapsedClock = elapsedNowImpl ?? (nowImpl === Date.now ? () => performance.now() : nowImpl);
@@ -699,10 +711,10 @@ export async function waitRemoteResponse({
     const remainingBeforePoll = deadline - elapsedClock();
     if (remainingBeforePoll <= 0) break;
     const response = await pollRemoteResponse({
-      config,
+      config: transportConfig,
       responseTopic,
       requestId,
-      allowed,
+      allowed: decisionAuthority,
       kind,
       timeoutMs: remainingBeforePoll,
       fetchImpl
