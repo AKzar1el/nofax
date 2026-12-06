@@ -774,7 +774,11 @@ export async function requestRefinement(options) {
 }
 
 export async function requestChoice({ options, ...rest }) {
+  // Fixed choices must not acquire a free-text action through forwarded options.
+  if (rest.includeRefine !== undefined && rest.includeRefine !== false) {
+    throw new Error('NOFAX_CHOICE_REFINEMENT_UNSUPPORTED');
+  }
   const normalized = normalizeOptions(options);
   if (normalized.length < 1 || normalized.length > 3) throw new Error('NOFAX_CHOICE_LIMIT');
-  return requestDecision({ ...rest, kind: 'choice', options: normalized });
+  return requestDecision({ ...rest, kind: 'choice', options: normalized, includeRefine: false });
 }
