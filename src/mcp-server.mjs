@@ -20,6 +20,7 @@ const SERVER_INSTRUCTIONS = [
   'Nofax is a human-attention and approval bridge.',
   'One-way nofax_notify calls do not require waiting.',
   'Every nofax_request_* call returns a durable pending requestId.',
+  'If a pending result reports deliveryStatus uncertain, the phone notification may already have arrived. Do not resend the request automatically; recover using that exact requestId.',
   'For any pending request, you MUST call nofax_wait_for_response with that requestId and repeat whenever it returns pending.',
   'Do not infer approval, continue a guarded action, claim completion, or substitute your own decision while a Nofax request is pending.',
   'Only a terminal human response authorizes the next step, and only within the authority the caller already had.',
@@ -39,6 +40,7 @@ const PENDING_OUTPUT_SCHEMA = z.object({
   status: z.literal('pending').describe('The request is unresolved and must not be treated as approval.'),
   requestId: OUTPUT_REQUEST_ID,
   mustWait: z.literal(true).describe('Signals that the caller must keep waiting for a terminal human response.'),
+  deliveryStatus: z.literal('uncertain').optional().describe('Present if notification delivery could not be confirmed after the request was durably saved. Recover using this requestId; do not resend automatically.'),
   instruction: z.string().min(1).describe('Fail-closed next-step instruction for the caller.')
 });
 

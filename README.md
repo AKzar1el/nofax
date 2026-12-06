@@ -202,6 +202,8 @@ Local MCP exposes:
 
 Interactive requests return a durable request ID. `nofax_wait_for_response` performs a bounded wait; callers must repeat the wait while the request remains pending rather than infer approval.
 
+If the initial phone notification has an uncertain delivery outcome (for example, a network timeout after the request was saved), the local MCP request tool returns `status: "pending"`, `mustWait: true`, `deliveryStatus: "uncertain"`, and the original `requestId`. Use that exact ID with `nofax_wait_for_response`; do not automatically send a duplicate request. Uncertain delivery is not approval. Definitively rejected publications still return errors.
+
 ## Agent integrations
 
 ### Claude Code

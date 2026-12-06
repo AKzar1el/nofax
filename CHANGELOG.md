@@ -2,6 +2,12 @@
 
 All notable changes to Nofax will be documented here.
 
+## Unreleased
+
+### Fixed
+
+- Local MCP interactive requests now return their original durable pending handle with `deliveryStatus: "uncertain"` when notification publication has an ambiguous outcome. Callers must wait on that handle rather than automatically resend; definitive rejection, secret-topic protection, and explicit human decision authority remain unchanged.
+
 ## 0.3.0 - 2026-12-06
 
 ### Added

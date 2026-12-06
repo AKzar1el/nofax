@@ -181,6 +181,15 @@ export function createMcpToolHandlers(overrides = {}) {
       });
       return persisted ?? persistRemote({ kind, remote, requestConfig: input.config });
     } catch (error) {
+      if (persisted && error?.deliveryState === 'ambiguous') {
+        // The publish may have succeeded. Keep the exact durable handle and
+        // prevent callers from silently creating a duplicate approval request.
+        return {
+          ...persisted,
+          deliveryStatus: 'uncertain',
+          instruction: `Phone notification delivery is uncertain. Do not resend this request automatically. ${persisted.instruction}`
+        };
+      }
       if (persisted && error?.deliveryState === 'not_applied') {
         try {
           await deps.discardPendingRequestImpl({ home: deps.home, env: deps.env, requestId: persisted.requestId });

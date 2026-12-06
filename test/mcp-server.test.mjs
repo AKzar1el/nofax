@@ -152,3 +152,29 @@ test('every local MCP tool advertises an object-root output contract matching st
     await server.close();
   }
 });
+
+test('all interactive MCP tools accept an uncertain-delivery pending result', async () => {
+  const pending = { status: 'pending', requestId: 'nfx_123456789012345678901234', mustWait: true,
+    deliveryStatus: 'uncertain', instruction: 'Do not resend. Wait for the human.' };
+  const server = buildMcpServer({ handlers: {
+    ...handlers,
+    requestApproval: async () => pending,
+    requestChoice: async () => pending,
+    requestRefinement: async () => pending
+  } });
+  try {
+    for (const [name, args] of [
+      ['nofax_request_approval', { message: 'Deploy?' }],
+      ['nofax_request_choice', { message: 'Pick one', options: ['A'] }],
+      ['nofax_request_refinement', { message: 'Refine this draft' }]
+    ]) {
+      const tool = server._registeredTools[name];
+      const response = await tool.handler(args);
+      assert.deepEqual(response.structuredContent, pending);
+      assert.equal(z.toJSONSchema(tool.outputSchema).properties.deliveryStatus.const, 'uncertain');
+      await assert.doesNotReject(server.validateToolOutput(tool, response, name));
+    }
+  } finally {
+    await server.close();
+  }
+});

@@ -75,6 +75,7 @@ test('approval returns a durable pending handle and mandatory repeated-wait inst
   assert.equal(result.mustWait, true);
   assert.match(result.instruction, /nofax_wait_for_response/);
   assert.match(result.instruction, /repeat/i);
+  assert.equal('deliveryStatus' in result, false);
   assert.equal('responseTopic' in result, false);
   const stored = await loadRequest({ home, requestId: result.requestId });
   assert.equal(stored.responseTopic.startsWith('nofax_r_'), true);
@@ -125,26 +126,43 @@ test('ntfy definitive HTTP rejections, including oversized payloads, discard pen
   }
 });
 
-test('ambiguous ntfy network failure preserves the durable pending request', async (t) => {
+test('ambiguous ntfy network failure returns the exact durable pending handle', async (t) => {
   const home = await makeHome(t);
+  let published = 0;
+  let polledRequestId;
   const handlers = createMcpToolHandlers({
     home,
     loadConfigImpl: async () => config,
     createRemoteRequestImpl: (input) => createRemoteRequest({
       ...input,
       fetchImpl: async () => {
-        throw new Error('connection lost');
+        published += 1;
+        throw new Error('connection lost: synthetic private transport details');
       }
-    })
+    }),
+    pollRemoteResponseImpl: async ({ requestId }) => {
+      polledRequestId = requestId;
+      return { decision: 'deny' };
+    },
+    sendResponseConfirmationImpl: async () => true
   });
 
-  await assert.rejects(
-    () => handlers.requestApproval({ title: 'Deploy?', message: 'Release ready' }),
-    /NOFAX_NTFY_PUBLISH_NETWORK/
-  );
+  const result = await handlers.requestApproval({ title: 'Deploy?', message: 'Release ready' });
   const pending = await listPendingRequests({ home });
   assert.equal(pending.length, 1);
   assert.equal(pending[0].status, 'pending');
+  assert.equal(result.requestId, pending[0].requestId);
+  assert.equal(result.status, 'pending');
+  assert.equal(result.mustWait, true);
+  assert.equal(result.deliveryStatus, 'uncertain');
+  assert.match(result.instruction, /Do not resend/);
+  assert.match(result.instruction, /nofax_wait_for_response/);
+  assert.ok(!JSON.stringify(result).includes(pending[0].responseTopic));
+  assert.doesNotMatch(JSON.stringify(result), /private transport details/);
+  const terminal = await handlers.waitForResponse({ requestId: result.requestId, waitSeconds: 1 });
+  assert.equal(polledRequestId, result.requestId);
+  assert.equal(terminal.decision, 'deny');
+  assert.equal(published, 1);
 });
 
 test('stalled initial notification times out but retains durable MCP pending authority', async (t) => {
@@ -163,15 +181,15 @@ test('stalled initial notification times out but retains durable MCP pending aut
     })
   });
 
-  await assert.rejects(
-    () => handlers.requestApproval({ title: 'Deploy?', message: 'Release ready' }),
-    (error) => error?.message === 'NOFAX_NTFY_PUBLISH_TIMEOUT' && error.deliveryState === 'ambiguous'
-  );
+  const result = await handlers.requestApproval({ title: 'Deploy?', message: 'Release ready' });
   assert.equal(aborted, true);
   const pending = await listPendingRequests({ home });
   assert.equal(pending.length, 1);
   assert.equal(pending[0].status, 'pending');
   assert.deepEqual(pending[0].allowed, ['allow', 'deny']);
+  assert.equal(result.requestId, pending[0].requestId);
+  assert.equal(result.deliveryStatus, 'uncertain');
+  assert.equal(result.mustWait, true);
 });
 
 test('ambiguous ntfy server failure preserves the durable pending request', async (t) => {
@@ -185,13 +203,46 @@ test('ambiguous ntfy server failure preserves the durable pending request', asyn
     })
   });
 
-  await assert.rejects(
-    () => handlers.requestApproval({ title: 'Deploy?', message: 'Release ready' }),
-    /NOFAX_NTFY_PUBLISH_503/
-  );
+  const result = await handlers.requestChoice({ title: 'Deploy?', message: 'Release ready', options: ['ship', 'skip'] });
   const pending = await listPendingRequests({ home });
   assert.equal(pending.length, 1);
   assert.equal(pending[0].status, 'pending');
+  assert.equal(result.requestId, pending[0].requestId);
+  assert.equal(result.deliveryStatus, 'uncertain');
+  assert.equal(result.mustWait, true);
+});
+
+test('an ambiguous error before persistence does not invent a durable request', async (t) => {
+  const home = await makeHome(t);
+  const handlers = createMcpToolHandlers({
+    home,
+    loadConfigImpl: async () => config,
+    createRemoteRequestImpl: async () => {
+      throw Object.assign(new Error('synthetic pre-persistence error'), { deliveryState: 'ambiguous' });
+    }
+  });
+  await assert.rejects(() => handlers.requestRefinement({ message: 'Refine this draft' }), /synthetic pre-persistence error/);
+  assert.deepEqual(await listPendingRequests({ home }), []);
+});
+
+test('uncertain refinement delivery preserves its own request and cannot authorize an action', async (t) => {
+  const home = await makeHome(t);
+  const handlers = createMcpToolHandlers({
+    home,
+    loadConfigImpl: async () => config,
+    createRemoteRequestImpl: (input) => createRemoteRequest({
+      ...input,
+      fetchImpl: async () => new Response(null, { status: 502 })
+    })
+  });
+  const result = await handlers.requestRefinement({ message: 'Refine this draft' });
+  const request = await loadRequest({ home, requestId: result.requestId });
+  assert.equal(result.deliveryStatus, 'uncertain');
+  assert.equal(result.status, 'pending');
+  assert.equal(result.mustWait, true);
+  assert.equal('decision' in result, false);
+  assert.equal(request.kind, 'refinement');
+  assert.deepEqual(request.allowed, ['refine']);
 });
 
 test('durable wait stays bound to the server and topic used when the request was published', async (t) => {
