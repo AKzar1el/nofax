@@ -375,7 +375,8 @@ export async function sendNotification({ config, title, message, actions, priori
 
 export function normalizeOptions(options) {
   if (!Array.isArray(options) || options.length > 3) throw new Error('NOFAX_CHOICE_LIMIT');
-  const normalized = options.map((option) => {
+  // Visit sparse slots too, so missing choices fail before transport or persistence.
+  const normalized = Array.from(options, (option) => {
     if (typeof option === 'string') {
       const value = option.trim();
       if (!value || value.length > 80 || !value.isWellFormed()) throw new Error('NOFAX_CHOICE_INVALID');

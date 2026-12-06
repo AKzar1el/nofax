@@ -1504,6 +1504,28 @@ test('string choice options use the same validation and bounds as object choices
   assert.equal(JSON.parse(payload.actions[0].body).decision, value);
 });
 
+test('sparse choice arrays fail validation before persistence or notification delivery', async () => {
+  const sparse = ['ship'];
+  sparse.length = 2;
+  let sideEffects = 0;
+  for (const options of [new Array(1), sparse, [, 'hold']]) {
+    assert.throws(() => normalizeOptions(options), /NOFAX_CHOICE_INVALID/);
+    await assert.rejects(() => createRemoteRequest({
+      config,
+      title: 'Pick',
+      message: 'Choose',
+      options,
+      beforePublish: async () => { sideEffects += 1; },
+      fetchImpl: async () => { sideEffects += 1; return jsonResponse({}); }
+    }), /NOFAX_CHOICE_INVALID/);
+  }
+  assert.equal(sideEffects, 0);
+  assert.deepEqual(normalizeOptions(['ship', { value: 'hold', label: 'Hold' }]), [
+    { value: 'ship', label: 'ship' },
+    { value: 'hold', label: 'Hold' }
+  ]);
+});
+
 test('long approval action labels visibly indicate clipping without changing decisions', async () => {
   const value = 'approve-reviewed-migration';
   const original = 'Approve migration after reviewing all changes';
