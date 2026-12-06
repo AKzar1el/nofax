@@ -11,7 +11,7 @@ Nofax is a small open-source bridge between an agent and a human. Local mode can
 
 No Nofax account. No paid model API. No inbound port on your machine. MIT licensed.
 
-> **Current status:** local Nofax is on the stable `0.2.x` line. The optional Cloudflare Worker is the upcoming `0.3.0` remote surface and is developed alongside the local package.
+> **Distribution:** Nofax's local npm package, desktop extension, and optional self-hosted Cloudflare Worker are separate distribution paths. See [GitHub Releases](https://github.com/AKzar1el/nofax/releases) for published local versions. The remote Worker must be configured and deployed separately; a local release does not deploy it.
 
 ## Why Nofax
 

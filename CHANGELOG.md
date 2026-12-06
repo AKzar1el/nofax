@@ -2,7 +2,7 @@
 
 All notable changes to Nofax will be documented here.
 
-## 0.3.0 - Unreleased
+## 0.3.0 - 2026-12-06
 
 ### Added
 
@@ -31,7 +31,7 @@ All notable changes to Nofax will be documented here.
 - Telegram remote transport and webhook.
 - Browser phone-callback/Refine routes.
 
-Local Nofax `0.2.x` behavior is unchanged by these removals.
+These remote removals do not remove local interactive approval, choice, refinement, or wait tools.
 
 ### Security
 
@@ -41,6 +41,19 @@ Local Nofax `0.2.x` behavior is unchanged by these removals.
 - MCP bearer/capability authentication uses equal-length constant-time comparison.
 - The capability-path form is normalized to `/mcp` before MCP protocol handling.
 - Remote read operations perform no external messaging/provider calls; only explicit `nofax_notify` invokes ntfy.
+
+### Compatibility
+
+- Direct JavaScript callers of `sendResponseConfirmation` must pass `kind: "choice"` for custom choice values; omitted kind now means approval. Invalid receipt combinations fail before publication. This is a pre-1.0 minor-version compatibility change, not a change to the MCP tool protocol.
+- Self-hosted remote Workers require an exact `NOFAX_MCP_HOSTNAME` before authenticated MCP routing. Configure it for the intended host before deployment; this package release does not deploy or reconfigure any Worker.
+
+### Fixed and hardened
+
+- Mask split credential-command arguments and preserve visible notification control escapes.
+- Reject duplicate CLI flags, invalid notification server values, malformed response topics, and unsupported hook adapters before stdin or configuration reads.
+- Preserve distinct choice-caption provenance, reject blank filler-only labels, and provide bounded configuration recovery diagnostics.
+- Pin the Gemini CLI extension to this release without installing hooks or overriding permissions.
+- Fail closed on foreign or malformed MCP authorities and replace the unused Agents dependency with the official MCP HTTP handler.
 
 ## 0.2.51 - 2026-11-24
 

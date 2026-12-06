@@ -2,7 +2,7 @@
   "manifest_version": "0.3",
   "name": "nofax",
   "display_name": "Nofax - Human Approval and Notifications",
-  "version": "0.2.51",
+  "version": "0.3.0",
   "description": "Local human-in-the-loop notifications, approval requests, choices, and refinement via a configured ntfy transport.",
   "long_description": "Nofax runs locally over MCP and sends explicitly requested notifications through your configured ntfy service. Interactive requests remain pending until a matching terminal response is received. It does not replace Claude or operating-system permission controls and installs no hooks. Configure Nofax first using the documented CLI quick start. Public ntfy is not end-to-end encrypted; avoid sensitive material and use a trusted transport. Local request state stays in your Nofax home directory.",
   "author": {
