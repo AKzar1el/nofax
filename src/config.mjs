@@ -57,7 +57,7 @@ export function resolveNofaxHome({ home, env = process.env } = {}) {
 export function normalizeServer(input) {
   // URL parsing silently strips embedded CR/LF/TAB, which could disguise the
   // actual destination for notification capabilities and approval callbacks.
-  if (typeof input === 'string' && /[\x00-\x1f\x7f]/.test(input)) {
+  if (typeof input !== 'string' || /[\x00-\x1f\x7f]/.test(input)) {
     throw new Error('NOFAX_SERVER_INVALID');
   }
   let url;
@@ -193,7 +193,8 @@ export async function initConfig({ home, env, server, topic, timeoutSeconds, for
 
   const config = validateConfig({
     version: 1,
-    server: server ?? savedConfig?.server ?? DEFAULT_SERVER,
+    // Only omission permits fallback; an explicit null is not a destination.
+    server: server === undefined ? (savedConfig?.server ?? DEFAULT_SERVER) : server,
     topic: topic ?? createPhoneTopic(),
     timeoutSeconds: timeoutSeconds ?? savedConfig?.timeoutSeconds ?? DEFAULT_TIMEOUT_SECONDS
   });

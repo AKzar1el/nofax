@@ -105,6 +105,20 @@ function safeSliceEnd(text, end) {
   return text.length;
 }
 
+function completeEscapeEnd(text, end) {
+  // The visible control escapes are ASCII graphemes, but a partial escape
+  // would conceal which control was present. Inspect only the cut boundary.
+  const start = Math.max(0, end - 9);
+  const window = text.slice(start, end + 9);
+  for (const match of window.matchAll(/\\u(?:[0-9a-fA-F]{4}|\{[0-9a-fA-F]{1,6}\})/g)) {
+    const offset = start + match.index;
+    if (offset < end && offset + match[0].length > end) {
+      return safeSliceEnd(text, offset);
+    }
+  }
+  return end;
+}
+
 function boundChoiceLabel(value) {
   const segments = [];
   let renderedLength = 0;
@@ -135,13 +149,17 @@ function boundChoiceLabel(value) {
       segments.push({ text: '…', hasContent: false });
       break;
     }
-    const hasContent = /[\p{L}\p{N}\p{P}\p{S}]/u.test(segment);
-    segments.push({ text: visible, hasContent });
+    // Escaped blank fillers are diagnostic captions, not meaningful choices.
+    const hasContent = /[\p{L}\p{N}\p{P}\p{S}]/u.test(segment.replace(/[\u115f\u1160\u2800\u3164\uffa0]/gu, ''));
+    segments.push({ text: visible, fallback: tagCode === null ? visible : '\u{1f3f4}', hasContent });
     renderedLength += visible.length;
     if (hasContent) visibleContent += 1;
   }
   if (!visibleContent) throw new Error('NOFAX_CHOICE_INVALID');
-  return segments.map((segment) => segment.text).join('');
+  return {
+    label: segments.map((segment) => segment.text).join(''),
+    fallback: segments.map((segment) => segment.fallback ?? segment.text).join('')
+  };
 }
 
 function boundText(value, max, name) {
@@ -150,7 +168,7 @@ function boundText(value, max, name) {
   // JSON serialization substitutes lone surrogates, changing what the human sees.
   if (!text.isWellFormed()) throw new Error(`NOFAX_${name}_INVALID_UTF8`);
   if (text.length <= max) return text;
-  const end = safeSliceEnd(text, max - 14);
+  const end = completeEscapeEnd(text, safeSliceEnd(text, max - 14));
   return `${text.slice(0, end)}…[truncated]`;
 }
 
@@ -168,7 +186,7 @@ function boundMessageText(value) {
     bytes += segmentBytes;
     end += segment.length;
   }
-  return `${text.slice(0, end)}${marker}`;
+  return `${text.slice(0, completeEscapeEnd(text, end))}${marker}`;
 }
 
 function sleep(ms) {
@@ -361,7 +379,7 @@ export function normalizeOptions(options) {
     if (typeof option === 'string') {
       const value = option.trim();
       if (!value || value.length > 80 || !value.isWellFormed()) throw new Error('NOFAX_CHOICE_INVALID');
-      return { value, label: boundChoiceLabel(value) };
+      return { value, ...boundChoiceLabel(value) };
     }
     if (!option || typeof option.value !== 'string' || typeof option.label !== 'string') throw new Error('NOFAX_CHOICE_INVALID');
     const value = option.value.trim();
@@ -369,29 +387,20 @@ export function normalizeOptions(options) {
     if (!value || !label || value.length > 80 || !value.isWellFormed() || !label.isWellFormed()) {
       throw new Error('NOFAX_CHOICE_INVALID');
     }
-    return { value, label: boundChoiceLabel(label) };
+    return { value, ...boundChoiceLabel(label) };
   });
   if (new Set(normalized.map((option) => option.value)).size !== normalized.length) throw new Error('NOFAX_CHOICE_DUPLICATE');
   // Phones without Unicode tag support render distinct subdivision flags as
   // identical black flags. Compare that fallback as well as NFKC, while
   // preserving the actual action labels and exact decision values.
-  const displayKey = (label, originalOption) => {
-    let displayLabel = label;
-    const sourceLabel = typeof originalOption === 'string' ? originalOption.trim() : originalOption.label.trim();
-    // Only fold generated tag captions to a black flag, not literal visible
-    // captions supplied by the caller, which remain distinct phone choices.
-    for (const { segment } of actionGraphemeSegmenter.segment(sourceLabel)) {
-      const code = emojiTagCode(segment);
-      if (code !== null && !RGI_EMOJI_TAG_FLAGS.has(code)) {
-        displayLabel = displayLabel.replace(`\u{1f3f4}[tag:${code}]`, '\u{1f3f4}');
-      }
-    }
-    return displayLabel.normalize('NFKC').replace(/[\u{e0020}-\u{e007f}]/gu, '');
-  };
-  if (new Set(normalized.map((option, index) => displayKey(option.label, options[index]))).size !== normalized.length) {
+  // Track fallback captions at the rendered grapheme's actual position;
+  // replacing a matching literal caption can fold the wrong choice segment.
+  const displayKey = (label) => label.normalize('NFKC');
+  if (new Set(normalized.map((option) => displayKey(option.label))).size !== normalized.length ||
+      new Set(normalized.map((option) => displayKey(option.fallback))).size !== normalized.length) {
     throw new Error('NOFAX_CHOICE_DUPLICATE');
   }
-  return normalized;
+  return normalized.map(({ value, label }) => ({ value, label }));
 }
 
 export async function createRemoteRequest({
@@ -529,6 +538,12 @@ async function readPollText(response, signal) {
 
 export async function pollRemoteResponse({ config, responseTopic, requestId, allowed, kind, timeoutMs, fetchImpl = fetch }) {
   const server = normalizeServer(config.server);
+  // Direct callers need not use a generated NoFax topic, but the response
+  // capability must remain one literal path segment (including saved topics).
+  if (typeof responseTopic !== 'string' || responseTopic.length === 0 ||
+      responseTopic.length > 128 || /[^A-Za-z0-9_-]/.test(responseTopic)) {
+    throw new Error('NOFAX_RESPONSE_TOPIC_INVALID');
+  }
   // MCP callers pass fractional remaining milliseconds; reject only invalid
   // or overflowing delays that Node timers would silently clamp.
   if (timeoutMs !== undefined &&
@@ -589,19 +604,31 @@ export async function pollRemoteResponse({ config, responseTopic, requestId, all
   }
 }
 
-export async function sendResponseConfirmation({ config, response, kind, title = 'Nofax', timeoutMs = 5000, fetchImpl = fetch }) {
+// Receipts are best-effort notifications of an already accepted response, not
+// authorization. Direct callers must specify kind: 'choice' for custom values.
+export async function sendResponseConfirmation({ config, response, kind = 'approval', title = 'Nofax', timeoutMs = 5000, fetchImpl = fetch }) {
   // Reject timer overflow and zero/fractional delays before any phone side effect.
   validateTimeoutMs(timeoutMs, 'NOFAX_CONFIRMATION_TIMEOUT_INVALID');
+  const decision = response?.decision;
+  if (!response || typeof response !== 'object' || Array.isArray(response) ||
+      !['approval', 'choice', 'refinement'].includes(kind) ||
+      typeof decision !== 'string' || !decision || decision !== decision.trim() ||
+      decision.length > 80 || !decision.isWellFormed() ||
+      (kind === 'approval' && !['allow', 'deny', 'refine'].includes(decision)) ||
+      (kind === 'refinement' && decision !== 'refine') ||
+      (kind !== 'choice' && decision === 'refine' &&
+        (typeof response.text !== 'string' || !response.text.trim() || !response.text.isWellFormed()))) {
+    throw new Error('NOFAX_CONFIRMATION_RESPONSE_INVALID');
+  }
   let confirmationTitle = 'Response received';
   let tag = 'white_check_mark';
   if (kind === 'choice') confirmationTitle = 'Choice received';
   else if (kind === 'refinement') confirmationTitle = 'Refinement received';
-  else if (response.decision === 'allow') confirmationTitle = 'Approved';
-  else if (response.decision === 'deny') {
+  else if (decision === 'allow') confirmationTitle = 'Approved';
+  else if (decision === 'deny') {
     confirmationTitle = 'Denied';
     tag = 'no_entry';
-  } else if (response.decision === 'refine') confirmationTitle = 'Refinement received';
-  else confirmationTitle = 'Choice received';
+  } else confirmationTitle = 'Refinement received';
 
   const controller = new AbortController();
   let timeoutId;
@@ -614,9 +641,9 @@ export async function sendResponseConfirmation({ config, response, kind, title =
   const delivery = sendNotification({
       config,
       title: `${confirmationTitle} - ${title}`,
-      message: kind !== 'choice' && response.decision === 'refine'
-          ? 'Your refinement was sent back to the agent.'
-          : `Nofax recorded: ${response.decision}`,
+        message: kind !== 'choice' && decision === 'refine'
+            ? 'Your refinement was sent back to the agent.'
+            : `Nofax recorded: ${decision}`,
       priority: 2,
       tags: [tag],
       signal: controller.signal,

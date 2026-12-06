@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
-import { createRemoteRequest, pollRemoteResponse, requestApproval, requestChoice, sendNotification, waitRemoteResponse } from '../src/ntfy.mjs';
+import { createRemoteRequest, normalizeOptions, pollRemoteResponse, requestApproval, requestChoice, sendNotification, waitRemoteResponse } from '../src/ntfy.mjs';
 
 const config = { version: 1, server: 'https://ntfy.sh', topic: 'nofax_abcdefghijklmnopqrstuvwxyzABCDEF', timeoutSeconds: 300 };
 
@@ -81,6 +81,42 @@ test('ntfy approval titles cannot forge extra lines while message paragraphs rem
   });
   assert.equal(payload.title, 'Approval pending\\u000aApproved');
   assert.equal(payload.message, 'Line one\nLine two');
+});
+
+test('notification truncation does not display partial Unicode control escapes', async () => {
+  for (const fixture of [
+    { field: 'title', prefix: 'A'.repeat(104), control: '\u202e' },
+    { field: 'title', prefix: 'A'.repeat(102), control: '\u{e0001}' },
+    { field: 'message', prefix: '\u754c'.repeat(1360), control: '\u202e' }
+  ]) {
+    let payload;
+    await sendNotification({
+      config,
+      title: 'Synthetic notification',
+      message: 'Synthetic message',
+      [fixture.field]: fixture.prefix + fixture.control + 'tail'.repeat(12),
+      fetchImpl: async (_url, init) => {
+        payload = JSON.parse(init.body);
+        return jsonResponse({ id: 'synthetic' });
+      }
+    });
+    assert.equal(payload[fixture.field], fixture.prefix + '\u2026[truncated]');
+  }
+});
+
+test('notification truncation preserves a complete control escape that fits', async () => {
+  let payload;
+  const prefix = 'A'.repeat(100);
+  await sendNotification({
+    config,
+    title: prefix + '\u202e' + 'tail'.repeat(12),
+    message: 'Synthetic message',
+    fetchImpl: async (_url, init) => {
+      payload = JSON.parse(init.body);
+      return jsonResponse({ id: 'synthetic' });
+    }
+  });
+  assert.equal(payload.title, prefix + '\\u202e\u2026[truncated]');
 });
 
 test('local ntfy notifications visibly escape Unicode line and paragraph separators', async () => {
@@ -363,6 +399,28 @@ test('unsafe cleartext ntfy servers fail before publish, approval persistence, o
   assert.equal(persisted, 0);
 });
 
+test('non-string ntfy servers fail before publish, approval persistence, or polling', async () => {
+  const unsafe = { ...config, server: ['https://safe.example.invalid\n.other.invalid'] };
+  let networkCalls = 0;
+  let persisted = 0;
+  const fetchImpl = async () => { networkCalls += 1; return jsonResponse({ id: 'synthetic' }); };
+  const authToken = 'SYNTHETIC_TEST_ONLY';
+  await assert.rejects(() => sendNotification({
+    config: unsafe, title: 'Private notification', message: 'Synthetic', authToken, fetchImpl
+  }), /NOFAX_SERVER_INVALID/);
+  await assert.rejects(() => createRemoteRequest({
+    config: unsafe, title: 'Private approval', message: 'Synthetic',
+    options: ['allow', 'deny'], authToken, fetchImpl,
+    beforePublish: async () => { persisted += 1; }
+  }), /NOFAX_SERVER_INVALID/);
+  await assert.rejects(() => pollRemoteResponse({
+    config: unsafe, responseTopic: 'synthetic_response_capability',
+    requestId: 'synthetic-request-id', allowed: ['allow', 'deny'], kind: 'approval', fetchImpl
+  }), /NOFAX_SERVER_INVALID/);
+  assert.equal(networkCalls, 0);
+  assert.equal(persisted, 0);
+});
+
 test('guessable phone topics fail before publishing or saving an approval', async () => {
   const weak = { ...config, topic: 'a'.repeat(32) };
   let published = 0;
@@ -592,6 +650,41 @@ test('direct ntfy poll rejects invalid timeout hints before network access', asy
       /NOFAX_NTFY_POLL_TIMEOUT_INVALID/);
   }
   assert.equal(fetches, 0, 'invalid poll deadlines must never contact ntfy');
+});
+
+test('direct ntfy poll rejects malformed response-topic segments before transport', async () => {
+  const calls = [];
+  const options = {
+    config: { ...config, server: 'https://example.invalid' },
+    requestId: 'synthetic-request-id',
+    allowed: ['allow', 'deny'],
+    kind: 'approval',
+    fetchImpl: async (url) => { calls.push(String(url)); return jsonResponse(''); }
+  };
+  let coerced = false;
+  const invalid = [undefined, null, 123, ['synthetic'], { toString() { coerced = true; return 'synthetic'; } },
+    '', '.', '..', 'private/other', 'private\\other', 'private,other', 'private?other', 'private#other',
+    'private%2Fother', 'private\n', 'private\t', ' private', 'private ', 'priv\u00e9', 'a'.repeat(129)];
+  for (const responseTopic of invalid) {
+    await assert.rejects(() => pollRemoteResponse({ ...options, responseTopic }),
+      { message: 'NOFAX_RESPONSE_TOPIC_INVALID' });
+  }
+  assert.equal(coerced, false);
+  assert.deepEqual(calls, []);
+});
+
+test('direct ntfy poll preserves generated and legacy single-segment response topics', async () => {
+  const calls = [];
+  const topics = ['a', 'synthetic_response-capability', 'nofax_r_abcdefghijklmnopqrstuvwxyz123456', 'a'.repeat(128)];
+  for (const responseTopic of topics) {
+    const result = await pollRemoteResponse({
+      config: { ...config, server: 'https://example.invalid' }, responseTopic,
+      requestId: 'synthetic-request-id', allowed: ['allow', 'deny'], kind: 'approval',
+      fetchImpl: async (url) => { calls.push(String(url)); return jsonResponse(''); }
+    });
+    assert.equal(result, null);
+  }
+  assert.deepEqual(calls, topics.map(topic => `https://example.invalid/${topic}/json?poll=1&since=all`));
 });
 
 test('malformed UTF-8 in an ntfy poll event cannot produce an approval', async () => {
@@ -1470,6 +1563,53 @@ test('choice transport rejects labels without visible content before publishing 
   assert.equal(sideEffects, 0);
 });
 
+test('choice transport rejects blank filler-only labels and clipped filler prefixes', async () => {
+  const fillers = ['\u115f', '\u1160', '\u2800', '\u3164', '\uffa0'];
+  const invalid = [
+    ...fillers,
+    fillers.join(''),
+    '\u3164'.repeat(6) + 'Ship',
+    '\u2800'.repeat(6) + 'Deny',
+    '\u3164\u0301'
+  ];
+  for (const label of invalid) {
+    for (const options of [[label], [{ value: 'ship', label }]]) {
+      let persisted = 0;
+      let published = 0;
+      await assert.rejects(() => createRemoteRequest({
+        config,
+        title: 'Pick',
+        message: 'Choose',
+        options,
+        beforePublish: async () => { persisted += 1; },
+        fetchImpl: async () => { published += 1; return jsonResponse({ id: 'unexpected' }); }
+      }), /NOFAX_CHOICE_INVALID/);
+      assert.equal(persisted, 0);
+      assert.equal(published, 0);
+    }
+  }
+});
+
+test('choice transport keeps visible filler escapes alongside meaningful content', async () => {
+  for (const filler of ['\u115f', '\u1160', '\u2800', '\u3164', '\uffa0']) {
+    let payload;
+    const value = 'Ship' + filler;
+    const remote = await createRemoteRequest({
+      config,
+      title: 'Pick',
+      message: 'Choose',
+      options: [value],
+      fetchImpl: async (_url, init) => {
+        payload = JSON.parse(init.body);
+        return jsonResponse({ id: 'synthetic' });
+      }
+    });
+    assert.deepEqual(remote.allowed, [value]);
+    assert.equal(payload.actions[0].label, 'Ship\\u' + filler.codePointAt(0).toString(16).padStart(4, '0'));
+    assert.equal(JSON.parse(payload.actions[0].body).decision, value);
+  }
+});
+
 test('choice labels may consist entirely of a visible joined emoji', async () => {
   let payload;
   await createRemoteRequest({
@@ -1771,6 +1911,65 @@ test('phone choice labels show unsupported emoji tag codes without changing deci
     });
     assert.equal(payload.actions[0].label, `Review ${tagFlag(code)}`);
     assert.equal(JSON.parse(payload.actions[0].body).decision, 'review');
+  }
+});
+
+test('choice transport rejects rendered and position-correct fallback caption collisions', async () => {
+  const flag = String.fromCodePoint(0x1f3f4, 0xe0078, 0xe007f);
+  const black = '\u{1f3f4}';
+  const literal = black + '[tag:x]';
+  for (const [first, second] of [
+    [flag, literal],
+    [literal, flag],
+    [literal + flag, literal + black],
+    [literal + black, literal + flag],
+    [flag + literal, black + literal],
+    [black + literal, flag + literal]
+  ]) {
+    let persisted = 0;
+    let published = 0;
+    await assert.rejects(() => createRemoteRequest({
+      config,
+      title: 'Pick',
+      message: 'Choose',
+      options: [{ value: 'first', label: first }, { value: 'second', label: second }],
+      beforePublish: async () => { persisted += 1; },
+      fetchImpl: async () => { published += 1; return jsonResponse({ id: 'unexpected' }); }
+    }), /NOFAX_CHOICE_DUPLICATE/);
+    assert.equal(persisted, 0);
+    assert.equal(published, 0);
+  }
+});
+
+test('choice transport preserves literal captions at their original positions', async () => {
+  const flag = String.fromCodePoint(0x1f3f4, 0xe0078, 0xe007f);
+  const black = '\u{1f3f4}';
+  const literal = black + '[tag:x]';
+  for (const [first, second, expected] of [
+    [literal + flag, black + literal, [literal + literal, black + literal]],
+    [black + literal, literal + flag, [black + literal, literal + literal]],
+    [literal + 'A'.repeat(22) + flag, black + 'A'.repeat(22) + '\u2026',
+      [literal + 'A'.repeat(22) + '\u2026', black + 'A'.repeat(22) + '\u2026']]
+  ]) {
+    const options = [{ value: 'first', label: first }, { value: 'second', label: second }];
+    const normalized = normalizeOptions(options);
+    // CLI and MCP prevalidate before the transport normalizes again.
+    assert.deepEqual(normalized, expected.map((label, index) => ({ value: options[index].value, label })));
+    assert.deepEqual(normalizeOptions(normalized), normalized);
+    let payload;
+    const remote = await createRemoteRequest({
+      config,
+      title: 'Pick',
+      message: 'Choose',
+      options,
+      fetchImpl: async (_url, init) => {
+        payload = JSON.parse(init.body);
+        return jsonResponse({ id: 'synthetic' });
+      }
+    });
+    assert.deepEqual(payload.actions.map(({ label }) => label), expected);
+    assert.deepEqual(payload.actions.map(({ body }) => JSON.parse(body).decision), ['first', 'second']);
+    assert.deepEqual(remote.allowed, ['first', 'second']);
   }
 });
 
