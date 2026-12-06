@@ -9,6 +9,19 @@ test('parseResponseMessage returns a structured allow response', () => {
   assert.deepEqual(result, { decision: 'allow' });
 });
 
+test('parseResponseMessage fails closed on malformed decision authority', () => {
+  const message = JSON.stringify({ v: 1, requestId: 'nfx_test', decision: 'allow' });
+  for (const allowed of [undefined, null, 'disallow', { includes: () => true },
+    ['allow', , 'deny'], ['allow', 7], ['allow', ''], ['allow', 'allow'],
+    ['allow', '\ud800'], ['allow', 'x'.repeat(81)]]) {
+    assert.equal(parseResponseMessage(message, { requestId: 'nfx_test', allowed }), null);
+  }
+  const noId = JSON.stringify({ v: 1, decision: 'allow' });
+  assert.equal(parseResponseMessage(noId, { allowed: ['allow'] }), null);
+  assert.equal(parseResponseMessage(message, { requestId: 'nfx_test', allowed: ['disallow'] }), null);
+  assert.deepEqual(parseResponseMessage(message, { requestId: 'nfx_test', allowed: ['allow', 'deny'] }), { decision: 'allow' });
+});
+
 test('parseResponseMessage accepts refinement text', () => {
   const result = parseResponseMessage(JSON.stringify({ v: 1, requestId: 'nfx_test', decision: 'refine', text: '  make it shorter  ' }), {
     requestId: 'nfx_test', allowed: ['refine']

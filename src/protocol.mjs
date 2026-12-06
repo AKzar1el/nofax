@@ -1208,8 +1208,21 @@ export function buildAgentSummary({ source, toolName, cwd, toolInput, message })
   return `${result.slice(0, end)}\n${TRUNCATION_MARKER}`;
 }
 
-export function parseResponseMessage(message, { requestId, allowed, kind }) {
-  if (typeof message !== 'string') return null;
+export function parseResponseMessage(message, authority) {
+  const { requestId, allowed, kind } = authority ?? {};
+  if (typeof message !== 'string' || typeof requestId !== 'string' ||
+      !requestId.trim() || !requestId.isWellFormed() ||
+      !Array.isArray(allowed) || allowed.length < 1 || allowed.length > 3) return null;
+  // Require exact, explicit decision authority; string substring checks and
+  // sparse or malformed arrays must never authorize a human response.
+  const decisions = new Set();
+  for (let index = 0; index < allowed.length; index += 1) {
+    const value = allowed[index];
+    if (!Object.hasOwn(allowed, index) || typeof value !== 'string' ||
+        !value || value !== value.trim() || value.length > 80 ||
+        !value.isWellFormed() || decisions.has(value)) return null;
+    decisions.add(value);
+  }
   let parsed;
   try {
     parsed = JSON.parse(message);
@@ -1220,7 +1233,7 @@ export function parseResponseMessage(message, { requestId, allowed, kind }) {
     return null;
   }
   const decision = parsed.decision.trim();
-  if (!decision || !allowed.includes(decision)) return null;
+  if (!decisions.has(decision)) return null;
 
   if (decision === 'refine') {
     if (kind === 'choice') return { decision: 'refine' };
@@ -1234,6 +1247,6 @@ export function parseResponseMessage(message, { requestId, allowed, kind }) {
   return { decision };
 }
 
-export function parseDecisionMessage(message, { requestId, allowed, kind }) {
-  return parseResponseMessage(message, { requestId, allowed, kind })?.decision ?? null;
+export function parseDecisionMessage(message, authority) {
+  return parseResponseMessage(message, authority)?.decision ?? null;
 }
