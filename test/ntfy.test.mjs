@@ -2072,6 +2072,26 @@ test('literal visible flag-code captions remain distinguishable phone choices', 
     ['first', 'second']);
 });
 
+test('remote requests reject non-boolean refinement authority before persistence or publication', async () => {
+  for (const includeRefine of ['false', 'true', 0, 1, null, [], {}]) {
+    let persisted = 0;
+    let published = 0;
+    const input = {
+      config,
+      title: 'Permission',
+      message: 'Choose',
+      includeRefine,
+      beforePublish: async () => { persisted += 1; },
+      fetchImpl: async () => { published += 1; throw new Error('unexpected fetch'); }
+    };
+    await assert.rejects(() => createRemoteRequest({ ...input, options: ['allow', 'deny'] }),
+      /NOFAX_REFINEMENT_FLAG_INVALID/);
+    await assert.rejects(() => requestApproval(input), /NOFAX_REFINEMENT_FLAG_INVALID/);
+    assert.equal(persisted, 0);
+    assert.equal(published, 0);
+  }
+});
+
 test('choice transport rejects labels compatible with the built-in Refine action', async () => {
   let persisted = 0;
   let published = 0;

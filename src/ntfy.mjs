@@ -425,6 +425,8 @@ export async function createRemoteRequest({
   fetchImpl = fetch,
   authToken = process.env.NOFAX_NTFY_TOKEN
 }) {
+  // Only an explicit boolean may change the authority granted by the phone actions.
+  if (typeof includeRefine !== 'boolean') throw new Error('NOFAX_REFINEMENT_FLAG_INVALID');
   const server = normalizeServer(config.server);
   validateTopic(config.topic);
   const normalized = normalizeOptions(options);
