@@ -28,7 +28,7 @@ Nofax keeps that boundary explicit:
 
 ## Two operating modes
 
-| Capability | Local Nofax `0.2` | Remote Worker `0.3` |
+| Capability | Local Nofax | Remote Worker |
 | --- | --- | --- |
 | Transport | stdio / CLI hooks | MCP Streamable HTTP |
 | One-way notification | Yes | Yes |

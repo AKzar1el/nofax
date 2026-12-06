@@ -54,3 +54,13 @@ test("Gemini BeforeTool example allows the full human-decision window", async ()
   assert.ok(hookTimeout >= requiredMs,
     `Gemini hook must allow at least ${requiredMs} ms, got ${hookTimeout}`);
 });
+
+test("mode documentation distinguishes local and remote capabilities without stale version labels", async () => {
+  for (const path of ["README.md", "docs/architecture.md", "docs/remote-mcp.md"]) {
+    const text = await readFile(new URL(path, root), "utf8");
+    assert.match(text, /Local Nofax/, `${path} must identify the local mode`);
+    assert.match(text, /Remote Worker/, `${path} must identify the remote mode`);
+    assert.doesNotMatch(text, /(?:\b(?:Local )?Nofax|\b(?:Remote|Cloudflare) Worker)\s+`?\d+\.\d+\b/i,
+      `${path} must not hard-code a product version in a mode label`);
+  }
+});

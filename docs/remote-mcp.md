@@ -253,7 +253,7 @@ MCP Inspector or another protocol-level MCP client should be used for the final 
 
 ## Local versus remote
 
-| Capability | Local Nofax 0.2 | Remote Worker 0.3 |
+| Capability | Local Nofax | Remote Worker |
 | --- | --- | --- |
 | MCP transport | stdio | Streamable HTTP |
 | Phone notifications | ntfy | ntfy |
