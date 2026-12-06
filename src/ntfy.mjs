@@ -428,7 +428,9 @@ export async function createRemoteRequest({
   // Only an explicit boolean may change the authority granted by the phone actions.
   if (typeof includeRefine !== 'boolean') throw new Error('NOFAX_REFINEMENT_FLAG_INVALID');
   const server = normalizeServer(config.server);
-  validateTopic(config.topic);
+  // Persistence can yield to callers that rotate their configuration. Keep
+  // publication and the generated callback URLs on the validated transport.
+  const transportConfig = { server, topic: validateTopic(config.topic) };
   const normalized = normalizeOptions(options);
   if (includeRefine && normalized.some((option) => option.value === 'refine')) throw new Error('NOFAX_CHOICE_DUPLICATE');
   if (includeRefine && normalized.some((option) => option.label.normalize('NFKC') === 'Refine')) {
@@ -467,7 +469,7 @@ export async function createRemoteRequest({
   boundMessageText(message);
   validateTimeoutMs(publishTimeoutMs, 'NOFAX_PUBLISH_TIMEOUT_INVALID');
   // Reject invalid/cleartext credential use before persisting a pending approval.
-  publishAuthorization(config, authToken);
+  publishAuthorization(transportConfig, authToken);
   await beforePublish(remote);
   const controller = new AbortController();
   let timeoutId;
@@ -479,7 +481,7 @@ export async function createRemoteRequest({
   });
   try {
     const delivered = await Promise.race([
-      sendNotification({ config, title, message, actions, signal: controller.signal, fetchImpl, authToken }),
+      sendNotification({ config: transportConfig, title, message, actions, signal: controller.signal, fetchImpl, authToken }),
       timeout
     ]);
     // A timed-out POST may have reached ntfy. Never discard persisted pending state.
@@ -732,9 +734,15 @@ async function requestDecision({
   validateTimeoutMs(timeoutMs, 'NOFAX_DECISION_TIMEOUT_INVALID');
   // Reject invalid polling before persisting or publishing a remote request.
   validateTimeoutMs(pollIntervalMs, 'NOFAX_POLL_INTERVAL_INVALID');
-  const remote = await createRemoteRequest({ config, title, message, options, includeRefine, publishTimeoutMs, fetchImpl });
+  // An in-flight decision must not migrate to a newly configured destination.
+  const transportConfig = {
+    server: normalizeServer(config.server),
+    topic: validateTopic(config.topic),
+    refineShortcutName: config.refineShortcutName
+  };
+  const remote = await createRemoteRequest({ config: transportConfig, title, message, options, includeRefine, publishTimeoutMs, fetchImpl });
   const response = await waitRemoteResponse({
-    config,
+    config: transportConfig,
     ...remote,
     kind,
     timeoutMs,
@@ -748,7 +756,7 @@ async function requestDecision({
   }
   let confirmationDelivered = false;
   try {
-    confirmationDelivered = await sendResponseConfirmation({ config, response, kind, title, fetchImpl });
+    confirmationDelivered = await sendResponseConfirmation({ config: transportConfig, response, kind, title, fetchImpl });
   } catch {
     // A best-effort receipt must never erase the actual human decision.
   }

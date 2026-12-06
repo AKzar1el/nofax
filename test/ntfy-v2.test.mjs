@@ -80,6 +80,58 @@ test('createRemoteRequest prepares response handles before publishing the notifi
   assert.equal(prepared.responseTopic.startsWith('nofax_r_'), true);
 });
 
+test('createRemoteRequest pins the transport across asynchronous persistence', async () => {
+  const mutable = { ...config };
+  let published;
+  const remote = await createRemoteRequest({
+    config: mutable,
+    title: 'Deploy?',
+    message: 'Release ready',
+    options: ['allow'],
+    beforePublish: async () => {
+      mutable.server = 'https://other.example';
+      mutable.topic = 'nofax_1234567890abcdefghijklmnopqrstuvwxyz';
+    },
+    fetchImpl: async (url, init) => {
+      published = { url, payload: JSON.parse(init.body) };
+      return { ok: true, status: 200 };
+    }
+  });
+  assert.equal(published.url, `${config.server}/`);
+  assert.equal(published.payload.topic, config.topic);
+  assert.equal(published.payload.actions[0].url, `${config.server}/${remote.responseTopic}`);
+});
+
+test('standalone approval keeps polling and confirmation on the original transport', async () => {
+  const mutable = { ...config };
+  const calls = [];
+  let requestId;
+  const result = await requestApproval({
+    config: mutable,
+    title: 'Deploy?',
+    message: 'Release ready',
+    timeoutMs: 1000,
+    fetchImpl: async (url, init) => {
+      const payload = init.body ? JSON.parse(init.body) : null;
+      calls.push({ url, payload });
+      if (calls.length === 1) {
+        requestId = JSON.parse(payload.actions[0].body).requestId;
+        mutable.server = 'https://other.example';
+        mutable.topic = 'nofax_1234567890abcdefghijklmnopqrstuvwxyz';
+      }
+      return {
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({ event: 'message', message: JSON.stringify({ v: 1, requestId, decision: 'allow' }) })
+      };
+    }
+  });
+  assert.equal(result.decision, 'allow');
+  assert.equal(calls.length, 3);
+  assert.deepEqual(calls.map(({ url }) => new URL(url).origin), Array(3).fill(config.server));
+  assert.equal(calls[2].payload.topic, config.topic);
+});
+
 test('initial notification POST has a deadline even when fetch ignores abort', async () => {
   let persisted;
   let publishSignal;
