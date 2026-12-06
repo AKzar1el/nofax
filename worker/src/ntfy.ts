@@ -6,6 +6,8 @@ type FetchLike = typeof fetch;
 const MAX_ERROR_BODY_BYTES = 2_048;
 const MAX_NTFY_MESSAGE_BYTES = 4_096;
 const MAX_TIMEOUT_MS = 2_147_483_647;
+const notificationSegmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+const RGI_EMOJI_TAG_FLAGS = new Set(["gbeng", "gbsct", "gbwls"]);
 
 function hasRepeatedTopicPattern(topic: string): boolean {
   // Even eight distinct characters can form a short, guessable repeating topic.
@@ -19,9 +21,14 @@ function hasRepeatedTopicPattern(topic: string): boolean {
 
 function visibleNotificationText(value: string): string {
   // MCP callers can supply terminal controls or Unicode direction overrides.
-  // Preserve emoji ZWJ sequences, but expose hidden joiners inside words.
+  // Match the CLI's visible-text rules, including supplementary controls.
   const characters = [...value];
-  return characters.map((character, index) => {
+  const visibleCharacter = (character: string, index: number): string => {
+    if (/[\u{e0001}\u{e0020}-\u{e007f}]/u.test(character) ||
+        (/[\u{e0100}-\u{e01ef}]/u.test(character) &&
+          !/\p{Unified_Ideograph}/u.test(characters[index - 1] ?? ""))) {
+      return "\\u{" + character.codePointAt(0)!.toString(16) + "}";
+    }
     if (character === "\ufe0e" || character === "\ufe0f") {
       // Keep genuine emoji presentation and keycaps, not invisible selectors
       // inserted into ordinary words that describe approval decisions.
@@ -43,8 +50,21 @@ function visibleNotificationText(value: string): string {
       return `\\u${character.codePointAt(0)!.toString(16).padStart(4, "0")}`;
     }
     // Blank Hangul/Braille fillers can disguise approval words.
-    return character.replace(/[\x00-\x09\x0b-\x1f\x7f-\x9f\u00ad\u034f\u061c\u115f-\u1160\u180e\u200b\u200e-\u200f\u2028-\u202e\u2060-\u2064\u2066-\u2069\u2800\u3164\uffa0\ufeff]/gu,
+    return character.replace(/[\x00-\x09\x0b-\x1f\x7f-\x9f\u00ad\u034f\u061c\u115f-\u1160\u180e\u200b\u200e-\u200f\u2028-\u202e\u2060-\u206f\u2800\u3164\uffa0\ufff9-\ufffb\ufeff]/gu,
       (control) => `\\u${control.codePointAt(0)!.toString(16).padStart(4, "0")}`);
+  };
+  let characterIndex = 0;
+  return [...notificationSegmenter.segment(value)].map(({ segment }) => {
+    const grapheme = [...segment];
+    const start = characterIndex;
+    characterIndex += grapheme.length;
+    const tagMatch = /^\u{1f3f4}([\u{e0061}-\u{e007a}]+)\u{e007f}$/u.exec(segment);
+    if (tagMatch) {
+      const code = [...tagMatch[1]].map((tag) =>
+        String.fromCodePoint(tag.codePointAt(0)! - 0xe0000)).join("");
+      return RGI_EMOJI_TAG_FLAGS.has(code) ? segment : "\u{1f3f4}[tag:" + code + "]";
+    }
+    return grapheme.map((character, index) => visibleCharacter(character, start + index)).join("");
   }).join("");
 }
 

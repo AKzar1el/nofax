@@ -266,6 +266,29 @@ describe("remote ntfy publisher", () => {
     expect(payload?.message).toBe("De\\u2800ny \\u115f\\u1160\\uffa0");
   });
 
+  it("exposes hidden supplementary selectors and tags but preserves meaningful variants", async () => {
+    let payload: { title: string; message: string } | undefined;
+    const fetchImpl = (async (_url: RequestInfo | URL, init?: RequestInit) => {
+      payload = JSON.parse(String(init?.body));
+      return new Response("ok", { status: 200 });
+    }) as typeof fetch;
+    const registeredFlag = "\u{1f3f4}\u{e0067}\u{e0062}\u{e0065}\u{e006e}\u{e0067}\u{e007f}";
+    const unknownFlag = "\u{1f3f4}\u{e0061}\u{e0062}\u{e007f}";
+    const ideographicVariant = "\u{4e00}\u{e0100}";
+
+    await publishNotification({
+      env: env(),
+      title: "Al\u{e0100}low\u{e0001}",
+      message: "De\u{e0061}ny\u{e007f}\u206a\ufff9\n" +
+        registeredFlag + " " + unknownFlag + " " + ideographicVariant,
+      fetchImpl
+    });
+
+    expect(payload?.title).toBe("Al\\u{e0100}low\\u{e0001}");
+    expect(payload?.message).toBe("De\\u{e0061}ny\\u{e007f}\\u206a\\ufff9\n" +
+      registeredFlag + " \u{1f3f4}[tag:ab] " + ideographicVariant);
+  });
+
   it("bounds notification payloads after expanding unsafe display controls", async () => {
     let payload: { title: string; message: string } | undefined;
     const fetchImpl = (async (_url: RequestInfo | URL, init?: RequestInit) => {
