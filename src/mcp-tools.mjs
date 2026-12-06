@@ -264,14 +264,23 @@ export function createMcpToolHandlers(overrides = {}) {
       while (true) {
         const remainingBeforePoll = deadline - deps.elapsedNowImpl();
         if (remainingBeforePoll <= 0) break;
-        const response = await deps.pollRemoteResponseImpl({
-          config: current,
-          responseTopic: request.responseTopic,
-          requestId: request.requestId,
-          allowed: request.allowed,
-          kind: request.kind,
-          timeoutMs: remainingBeforePoll
-        });
+        let response;
+        try {
+          response = await deps.pollRemoteResponseImpl({
+            config: current,
+            responseTopic: request.responseTopic,
+            requestId: request.requestId,
+            allowed: request.allowed,
+            kind: request.kind,
+            timeoutMs: remainingBeforePoll
+          });
+        } catch (error) {
+          // A concurrent waiter may have persisted the terminal decision while
+          // this transport failed. Only the durable decision can supersede it.
+          request = await deps.loadRequestImpl({ home: deps.home, env: deps.env, requestId });
+          if (request.status === 'resolved') return terminalResult(request);
+          throw error;
+        }
         // A poll transport can return after its deadline despite a timeout
         // hint. Do not turn that late result into an accepted human decision.
         if (response !== null && deps.elapsedNowImpl() < deadline) {
@@ -308,9 +317,13 @@ export function createMcpToolHandlers(overrides = {}) {
           const result = terminalResult(request);
           return confirmationStatus ? { ...result, confirmationStatus } : result;
         }
+        request = await deps.loadRequestImpl({ home: deps.home, env: deps.env, requestId });
+        if (request.status === 'resolved') return terminalResult(request);
         const remaining = deadline - deps.elapsedNowImpl();
         if (remaining <= 0) break;
         await deps.sleepImpl(Math.min(1000, remaining));
+        request = await deps.loadRequestImpl({ home: deps.home, env: deps.env, requestId });
+        if (request.status === 'resolved') return terminalResult(request);
       }
       request = await deps.loadRequestImpl({ home: deps.home, env: deps.env, requestId });
       if (request.status === 'resolved') return terminalResult(request);

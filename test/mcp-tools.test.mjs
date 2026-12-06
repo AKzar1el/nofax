@@ -633,6 +633,68 @@ test('wait converges on a durable terminal response resolved by another waiter',
   });
 });
 
+for (const failPoll of [false, true]) {
+  test(`wait recovers a durable concurrent denial after ${failPoll ? 'failed' : 'empty'} polling`, async (t) => {
+    const home = await makeHome(t);
+    const { requestId } = await makeHandlers({ home }).requestApproval({ message: 'Synthetic operation' });
+    let polls = 0;
+    let sleeps = 0;
+    let confirmations = 0;
+    let elapsed = 0;
+    const handlers = createMcpToolHandlers({
+      home,
+      pollRemoteResponseImpl: async () => {
+        polls += 1;
+        if (polls === 1) await resolveRequest({ home, requestId, response: { decision: 'deny' } });
+        if (failPoll) throw new Error('NOFAX_NTFY_POLL_NETWORK');
+        return null;
+      },
+      elapsedNowImpl: () => elapsed,
+      sleepImpl: async (ms) => { sleeps += 1; elapsed += ms; },
+      sendResponseConfirmationImpl: async () => { confirmations += 1; }
+    });
+
+    const result = await handlers.waitForResponse({ requestId, waitSeconds: 5 });
+    assert.equal(result.status, 'resolved');
+    assert.equal(result.decision, 'deny');
+    assert.equal(polls, 1);
+    assert.equal(sleeps, 0);
+    assert.equal(confirmations, 0);
+  });
+}
+
+test('wait preserves the poll error when the durable request remains pending', async (t) => {
+  const home = await makeHome(t);
+  const { requestId } = await makeHandlers({ home }).requestApproval({ message: 'Synthetic operation' });
+  const failure = new Error('NOFAX_NTFY_POLL_NETWORK');
+  const handlers = createMcpToolHandlers({
+    home,
+    pollRemoteResponseImpl: async () => { throw failure; }
+  });
+  await assert.rejects(() => handlers.waitForResponse({ requestId, waitSeconds: 5 }), (error) => error === failure);
+  assert.equal((await loadRequest({ home, requestId })).status, 'pending');
+});
+
+test('wait checks the durable terminal decision again after sleeping', async (t) => {
+  const home = await makeHome(t);
+  const { requestId } = await makeHandlers({ home }).requestApproval({ message: 'Synthetic operation' });
+  let polls = 0;
+  let elapsed = 0;
+  const handlers = createMcpToolHandlers({
+    home,
+    pollRemoteResponseImpl: async () => { polls += 1; return null; },
+    elapsedNowImpl: () => elapsed,
+    sleepImpl: async (ms) => {
+      elapsed += ms;
+      await resolveRequest({ home, requestId, response: { decision: 'deny' } });
+    }
+  });
+  const result = await handlers.waitForResponse({ requestId, waitSeconds: 5 });
+  assert.equal(result.decision, 'deny');
+  assert.equal(polls, 1);
+  assert.equal(elapsed, 1000);
+});
+
 test('wait persists terminal approval, confirms phone, and permits caller to act', async (t) => {
   const home = await makeHome(t);
   let confirmations = 0;
