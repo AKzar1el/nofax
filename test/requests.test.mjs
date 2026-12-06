@@ -768,6 +768,24 @@ test('durable allowed values reject duplicates after normalization', async (t) =
   );
 });
 
+test('sparse allow-lists cannot create unreadable durable request records', async (t) => {
+  const root = await home(t);
+  const sparseApproval = ['allow', 'deny'];
+  sparseApproval.length = 3;
+  for (const invalid of [
+    { kind: 'choice', allowed: new Array(1) },
+    { kind: 'approval', allowed: sparseApproval }
+  ]) {
+    await assert.rejects(
+      savePendingRequest({ home: root, request: { ...pending, ...invalid } }),
+      /NOFAX_REQUEST_ALLOWED_INVALID/
+    );
+    await assert.rejects(readFile(join(root, 'requests', `${pending.requestId}.json`)), { code: 'ENOENT' });
+  }
+  await savePendingRequest({ home: root, request: pending });
+  assert.deepEqual(await loadRequest({ home: root, requestId: pending.requestId }), pending);
+});
+
 test('durable choice allow-lists reject malformed UTF-16 on write and legacy read', async (t) => {
   const root = await home(t);
   const file = join(root, 'requests', `${pending.requestId}.json`);

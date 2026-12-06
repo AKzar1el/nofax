@@ -86,6 +86,22 @@ describe("NofaxRequestStore", () => {
     });
   });
 
+  it("rejects sparse allow-lists before storing an unreadable request", async () => {
+    await runInDurableObject(rawStore("sparse-allowed-invariant"), async (instance) => {
+      const sparseApproval = ["allow", "deny"];
+      sparseApproval.length = 3;
+      for (const invalid of [
+        pending({ kind: "choice", allowed: new Array<string>(1) }),
+        pending({ allowed: sparseApproval })
+      ]) {
+        await expect(instance.createRequest(invalid)).rejects.toThrow("NOFAX_REQUEST_ALLOWED_INVALID");
+        expect(instance.getRequest(invalid.requestId)).toBeNull();
+      }
+      const created = await instance.createRequest(pending());
+      expect(instance.getRequest(created.requestId)).toEqual(created);
+    });
+  });
+
   it("rejects ill-formed Unicode in choice values before persistence and when reading legacy rows", async () => {
     const raw = rawStore("choice-invalid-unicode");
     const input = pending({ kind: "choice", allowed: ["ship", "hold"] });

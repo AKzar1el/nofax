@@ -48,10 +48,14 @@ function validateRequest(input) {
   const requestId = validateRequestId(input.requestId);
   if (!KINDS.has(input.kind)) throw new Error('NOFAX_REQUEST_KIND_INVALID');
   if (typeof input.responseTopic !== 'string' || !RESPONSE_TOPIC.test(input.responseTopic)) throw new Error('NOFAX_RESPONSE_TOPIC_INVALID');
-  if (!Array.isArray(input.allowed) || input.allowed.length < 1 || input.allowed.length > 3 || input.allowed.some((value) => typeof value !== 'string')) {
+  if (!Array.isArray(input.allowed) || input.allowed.length < 1 || input.allowed.length > 3) {
     throw new Error('NOFAX_REQUEST_ALLOWED_INVALID');
   }
-  const allowed = input.allowed.map((value) => value.trim());
+  // Array.from visits sparse slots, unlike map/some; reject them before JSON persistence.
+  const allowed = Array.from(input.allowed, (value) => {
+    if (typeof value !== 'string') throw new Error('NOFAX_REQUEST_ALLOWED_INVALID');
+    return value.trim();
+  });
   if (allowed.some((value) => !value || value.length > 80 || !value.isWellFormed()) ||
       new Set(allowed).size !== allowed.length) {
     throw new Error('NOFAX_REQUEST_ALLOWED_INVALID');
