@@ -78,6 +78,30 @@ test('parseResponseMessage bounds refinement text at the response limit', () => 
   assert.match(result?.text ?? '', /…\[truncated\]$/);
 });
 
+test('parseResponseMessage never splits a human refinement grapheme', () => {
+  const marker = '\u2026[truncated]';
+  const cases = [
+    ['e\u0301', 1],
+    ['\u{1f1f8}\u{1f1ee}', 2],
+    ['\u{1f469}\u200d\u{1f4bb}', 2],
+    ['\u{1f44d}\u{1f3fd}', 2]
+  ];
+  for (const [grapheme, remaining] of cases) {
+    const prefix = 'x'.repeat(2000 - marker.length - remaining);
+    const parse = (text) => parseResponseMessage(
+      JSON.stringify({ v: 1, requestId: 'nfx_test', decision: 'refine', text }),
+      { requestId: 'nfx_test', allowed: ['refine'] }
+    );
+    assert.deepEqual(parse(prefix + grapheme + 'z'.repeat(30)), {
+      decision: 'refine', text: prefix + marker
+    });
+    const exactPrefix = 'x'.repeat(2000 - marker.length - grapheme.length);
+    assert.deepEqual(parse(exactPrefix + grapheme + 'z'.repeat(30)), {
+      decision: 'refine', text: exactPrefix + grapheme + marker
+    });
+  }
+});
+
 test('parseResponseMessage rejects refinement without text', () => {
   const result = parseResponseMessage(JSON.stringify({ v: 1, requestId: 'nfx_test', decision: 'refine' }), {
     requestId: 'nfx_test', allowed: ['refine']

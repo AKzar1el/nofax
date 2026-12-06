@@ -524,6 +524,29 @@ test('direct refinement resolution visibly marks bounded text', async (t) => {
   assert.match(result.text, /…\[truncated\]$/);
 });
 
+test('durable refinement bounds preserve complete graphemes on claim and reload', async (t) => {
+  const marker = '\u2026[truncated]';
+  for (const [grapheme, remaining] of [
+    ['e\u0301', 1],
+    ['\u{1f1f8}\u{1f1ee}', 2],
+    ['\u{1f469}\u200d\u{1f4bb}', 2],
+    ['\u{1f44d}\u{1f3fd}', 2]
+  ]) {
+    const root = await home(t);
+    const request = { ...pending, kind: 'refinement', allowed: ['refine'] };
+    const prefix = 'x'.repeat(2000 - marker.length - remaining);
+    await savePendingRequest({ home: root, request });
+    const resolved = await resolveRequest({
+      home: root,
+      requestId: request.requestId,
+      response: { decision: 'refine', text: prefix + grapheme + 'z'.repeat(30) },
+      resolvedAt: '2026-09-09T18:01:00.000Z'
+    });
+    assert.equal(resolved.text, prefix + marker);
+    assert.deepEqual(await loadRequest({ home: root, requestId: request.requestId }), resolved);
+  }
+});
+
 test('durable refinements reject malformed UTF-16 before claim and on legacy read', async (t) => {
   const root = await home(t);
   const request = { ...pending, kind: 'refinement', allowed: ['refine'] };

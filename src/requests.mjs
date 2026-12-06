@@ -1,31 +1,18 @@
 import { chmod, link, mkdir, open, opendir, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { normalizeServer, resolveNofaxHome, validateTopic } from './config.mjs';
+import { boundRefinementText } from './response-text.mjs';
 
 const REQUEST_ID = /^nfx_[A-Za-z0-9_-]{20,80}$/;
 const RESPONSE_TOPIC = /^nofax_r_[A-Za-z0-9_-]{20,120}$/;
 const PHONE_TOPIC = /^[A-Za-z0-9_-]{24,128}$/;
 const KINDS = new Set(['approval', 'choice', 'refinement']);
 const STATUSES = new Set(['pending', 'resolved']);
-const MAX_RESPONSE_TEXT = 2000;
 const MAX_REQUEST_RECORD_BYTES = 64 * 1024;
-const TRUNCATION_MARKER = '…[truncated]';
 
 function validateRequestId(value) {
   if (typeof value !== 'string' || !REQUEST_ID.test(value)) throw new Error('NOFAX_REQUEST_ID_INVALID');
   return value;
-}
-
-function safeSliceEnd(text, end) {
-  const previous = text.charCodeAt(end - 1);
-  return previous >= 0xD800 && previous <= 0xDBFF ? end - 1 : end;
-}
-
-function boundResponseText(value) {
-  const text = value.trim();
-  if (text.length <= MAX_RESPONSE_TEXT) return text;
-  const end = safeSliceEnd(text, MAX_RESPONSE_TEXT - TRUNCATION_MARKER.length);
-  return `${text.slice(0, end)}${TRUNCATION_MARKER}`;
 }
 
 function parseRequestTimestamp(value) {
@@ -119,7 +106,7 @@ function validateRequest(input) {
       if (typeof input.text !== 'string' || !input.text.trim() || !input.text.isWellFormed()) {
         throw new Error('NOFAX_REQUEST_TEXT_INVALID');
       }
-      base.text = boundResponseText(input.text);
+      base.text = boundRefinementText(input.text);
     }
   }
   return base;

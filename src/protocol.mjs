@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto';
+import { boundRefinementText } from './response-text.mjs';
 
 const SECRET_KEY = /(?:^|[_-])(token|password|passwd|secret|api[_-]?key|authorization|cookie|session[_-]?(?:id|key)|credential|private[_-]?key)(?:$|[_-])/i;
 const MAX_STRING = 500;
@@ -7,7 +8,6 @@ const MAX_DEPTH = 5;
 const MAX_ARRAY = 20;
 const MAX_OBJECT_KEYS = 30;
 const MAX_SUMMARY = 2200;
-const MAX_RESPONSE_TEXT = 2000;
 const TRUNCATION_MARKER = '…[truncated]';
 
 function normalizeSecretKeyName(key) {
@@ -1085,12 +1085,6 @@ function escapeDisplayControls(text) {
   }).join('');
 }
 
-function boundResponseText(value) {
-  if (value.length <= MAX_RESPONSE_TEXT) return value;
-  const end = safeSliceEnd(value, MAX_RESPONSE_TEXT - TRUNCATION_MARKER.length);
-  return `${value.slice(0, end)}${TRUNCATION_MARKER}`;
-}
-
 export function createRequestId() {
   return `nfx_${randomBase64Url(18)}`;
 }
@@ -1246,7 +1240,7 @@ export function parseResponseMessage(message, authority) {
     const text = parsed.text.trim();
     // JSON permits escaped lone surrogates; never silently rewrite a human refinement.
     if (!text || !text.isWellFormed()) return null;
-    return { decision: 'refine', text: boundResponseText(text) };
+    return { decision: 'refine', text: boundRefinementText(text) };
   }
 
   return { decision };
