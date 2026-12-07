@@ -1632,8 +1632,10 @@ test('string choice options use the same validation and bounds as object choices
 test('sparse choice arrays fail validation before persistence or notification delivery', async () => {
   const sparse = ['ship'];
   sparse.length = 2;
+  const inherited = new Array(1);
+  Object.setPrototypeOf(inherited, Object.assign(Object.create(Array.prototype), { 0: 'ship' }));
   let sideEffects = 0;
-  for (const options of [new Array(1), sparse, [, 'hold']]) {
+  for (const options of [new Array(1), sparse, [, 'hold'], inherited]) {
     assert.throws(() => normalizeOptions(options), /NOFAX_CHOICE_INVALID/);
     await assert.rejects(() => createRemoteRequest({
       config,
@@ -1649,6 +1651,25 @@ test('sparse choice arrays fail validation before persistence or notification de
     { value: 'ship', label: 'ship' },
     { value: 'hold', label: 'Hold' }
   ]);
+});
+
+test('choice normalization and publication use only explicit indexed values', async () => {
+  const options = ['hold'];
+  options[Symbol.iterator] = function* () { yield 'ship'; };
+  let published;
+  let prepared;
+  assert.deepEqual(normalizeOptions(options), [{ value: 'hold', label: 'hold' }]);
+  const remote = await createRemoteRequest({
+    config, title: 'Pick', message: 'Choose', options,
+    beforePublish: async (value) => { prepared = value; },
+    fetchImpl: async (_url, init) => {
+      published = JSON.parse(init.body);
+      return jsonResponse({});
+    }
+  });
+  assert.deepEqual(remote.allowed, ['hold']);
+  assert.deepEqual(prepared.allowed, ['hold']);
+  assert.deepEqual(published.actions.map((action) => JSON.parse(action.body).decision), ['hold']);
 });
 
 test('long approval action labels visibly indicate clipping without changing decisions', async () => {
