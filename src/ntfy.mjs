@@ -384,8 +384,11 @@ export async function sendNotification({ config, title, message, actions, priori
 
 export function normalizeOptions(options) {
   if (!Array.isArray(options) || options.length > 3) throw new Error('NOFAX_CHOICE_LIMIT');
-  // Visit sparse slots too, so missing choices fail before transport or persistence.
-  const normalized = Array.from(options, (option) => {
+  // Only own indexed choices grant authority; a custom iterator or inherited
+  // entry must not substitute a different action for what the caller supplied.
+  const normalized = Array.from({ length: options.length }, (_, index) => {
+    if (!Object.hasOwn(options, index)) throw new Error('NOFAX_CHOICE_INVALID');
+    const option = options[index];
     if (typeof option === 'string') {
       const value = option.trim();
       if (!value || value.length > 80 || !value.isWellFormed()) throw new Error('NOFAX_CHOICE_INVALID');

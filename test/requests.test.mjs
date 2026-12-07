@@ -795,9 +795,12 @@ test('sparse allow-lists cannot create unreadable durable request records', asyn
   const root = await home(t);
   const sparseApproval = ['allow', 'deny'];
   sparseApproval.length = 3;
+  const inherited = new Array(1);
+  Object.setPrototypeOf(inherited, Object.assign(Object.create(Array.prototype), { 0: 'ship' }));
   for (const invalid of [
     { kind: 'choice', allowed: new Array(1) },
-    { kind: 'approval', allowed: sparseApproval }
+    { kind: 'approval', allowed: sparseApproval },
+    { kind: 'choice', allowed: inherited }
   ]) {
     await assert.rejects(
       savePendingRequest({ home: root, request: { ...pending, ...invalid } }),
@@ -807,6 +810,17 @@ test('sparse allow-lists cannot create unreadable durable request records', asyn
   }
   await savePendingRequest({ home: root, request: pending });
   assert.deepEqual(await loadRequest({ home: root, requestId: pending.requestId }), pending);
+});
+
+test('durable authority is derived from indexed entries, not a custom iterator', async (t) => {
+  const root = await home(t);
+  const allowed = ['allow', 'deny'];
+  allowed[Symbol.iterator] = function* () { yield 'allow'; yield 'deny'; yield 'refine'; };
+  await savePendingRequest({ home: root, request: { ...pending, allowed } });
+  const stored = await loadRequest({ home: root, requestId: pending.requestId });
+  assert.deepEqual(stored.allowed, ['allow', 'deny']);
+  await assert.rejects(resolveRequest({ home: root, requestId: pending.requestId,
+    response: { decision: 'refine', text: 'Not an explicit choice' } }), /NOFAX_REQUEST_DECISION_INVALID/);
 });
 
 test('durable choice allow-lists reject malformed UTF-16 on write and legacy read', async (t) => {

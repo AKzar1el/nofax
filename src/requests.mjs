@@ -35,11 +35,15 @@ function validateRequest(input) {
   const requestId = validateRequestId(input.requestId);
   if (!KINDS.has(input.kind)) throw new Error('NOFAX_REQUEST_KIND_INVALID');
   if (typeof input.responseTopic !== 'string' || !RESPONSE_TOPIC.test(input.responseTopic)) throw new Error('NOFAX_RESPONSE_TOPIC_INVALID');
-  if (!Array.isArray(input.allowed) || input.allowed.length < 1 || input.allowed.length > 3) {
+  const rawAllowed = input.allowed;
+  if (!Array.isArray(rawAllowed) || rawAllowed.length < 1 || rawAllowed.length > 3) {
     throw new Error('NOFAX_REQUEST_ALLOWED_INVALID');
   }
-  // Array.from visits sparse slots, unlike map/some; reject them before JSON persistence.
-  const allowed = Array.from(input.allowed, (value) => {
+  // Persist the bounded, own indexed authority, never inherited values or a
+  // caller-controlled iterator that can add or substitute decisions.
+  const allowed = Array.from({ length: rawAllowed.length }, (_, index) => {
+    if (!Object.hasOwn(rawAllowed, index)) throw new Error('NOFAX_REQUEST_ALLOWED_INVALID');
+    const value = rawAllowed[index];
     if (typeof value !== 'string') throw new Error('NOFAX_REQUEST_ALLOWED_INVALID');
     return value.trim();
   });
