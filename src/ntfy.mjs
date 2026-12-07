@@ -1,5 +1,6 @@
 import { createRequestId, createResponseTopic, parseResponseMessage } from './protocol.mjs';
 import { normalizeServer, validateTopic } from './config.mjs';
+import { parseUniqueEnvelope } from './json-envelope.mjs';
 
 const MAX_TITLE = 120;
 const MAX_MESSAGE = 2200;
@@ -516,7 +517,7 @@ function parseNtfyPoll(text, requestId, allowed, kind) {
     if (!line.trim()) continue;
     let event;
     try {
-      event = JSON.parse(line);
+      event = parseUniqueEnvelope(line);
     } catch {
       continue;
     }
