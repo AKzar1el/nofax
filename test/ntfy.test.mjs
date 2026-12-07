@@ -1490,6 +1490,75 @@ test('direct response waits reject invalid deadlines and polling intervals befor
   assert.equal(fetches, 0);
 });
 
+test('direct polls keep the original decision authority while transport is pending', async () => {
+  const requestId = 'nfx_abcdefghijklmnopqrstuvwxyz';
+  const event = (decision) => JSON.stringify({
+    event: 'message', message: JSON.stringify({ v: 1, requestId, decision })
+  }) + '\n';
+  for (const [initial, replacement, expected] of [
+    ['deny', 'allow', null],
+    ['allow', 'deny', 'allow']
+  ]) {
+    const allowed = [initial];
+    const result = await pollRemoteResponse({
+      config, responseTopic: 'nofax_r_abcdefghijklmnopqrstuvwxyz', requestId,
+      allowed, kind: 'approval', timeoutMs: 1000,
+      fetchImpl: async () => {
+        allowed[0] = replacement;
+        return jsonResponse(event('allow'));
+      }
+    });
+    assert.equal(result?.decision ?? null, expected);
+  }
+});
+
+test('poll authority snapshots do not turn inherited or oversized options into valid decisions', async () => {
+  const requestId = 'nfx_abcdefghijklmnopqrstuvwxyz';
+  const inherited = new Array(1);
+  Object.setPrototypeOf(inherited, { 0: 'allow' });
+  for (const allowed of [inherited, ['allow', 'deny', 'refine', 'extra']]) {
+    const result = await pollRemoteResponse({
+      config, responseTopic: 'nofax_r_abcdefghijklmnopqrstuvwxyz', requestId,
+      allowed, kind: 'approval', timeoutMs: 1000,
+      fetchImpl: async () => {
+        allowed.length = 1;
+        allowed[0] = 'allow';
+        return jsonResponse(JSON.stringify({
+          event: 'message', message: JSON.stringify({ v: 1, requestId, decision: 'allow' })
+        }) + '\n');
+      }
+    });
+    assert.equal(result, null);
+  }
+});
+
+test('direct response waits pin their destination and authority across poll intervals', async () => {
+  const mutable = { ...config };
+  const allowed = ['deny'];
+  const requestId = 'nfx_abcdefghijklmnopqrstuvwxyz';
+  const responseTopic = 'nofax_r_abcdefghijklmnopqrstuvwxyz';
+  const calls = [];
+  let now = 0;
+  const event = (decision) => JSON.stringify({
+    event: 'message', message: JSON.stringify({ v: 1, requestId, decision })
+  }) + '\n';
+  const result = await waitRemoteResponse({
+    config: mutable, responseTopic, requestId, allowed, kind: 'approval',
+    timeoutMs: 1000, pollIntervalMs: 10, nowImpl: () => now,
+    sleepImpl: async (ms) => {
+      mutable.server = 'https://other.example';
+      allowed[0] = 'allow';
+      now += ms;
+    },
+    fetchImpl: async (url) => {
+      calls.push(url);
+      return jsonResponse(calls.length === 1 ? '' : event('allow') + event('deny'));
+    }
+  });
+  assert.equal(result?.decision, 'deny');
+  assert.deepEqual(calls, Array(2).fill(`${config.server}/${responseTopic}/json?poll=1&since=all`));
+});
+
 test('requestChoice enforces ntfy three-action limit and returns a selected option', async () => {
   await assert.rejects(() => requestChoice({
     config,
