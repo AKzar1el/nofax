@@ -1217,6 +1217,26 @@ export function buildAgentSummary({ source, toolName, cwd, toolInput, message })
   return `${result.slice(0, end)}\n${TRUNCATION_MARKER}`;
 }
 
+function hasDuplicateResponseKeys(message) {
+  // The caller has already validated JSON syntax. Scan only envelope keys,
+  // decoding escapes so different spellings cannot conceal the same key.
+  const keys = new Set();
+  let depth = 0;
+  for (const [token, string, colon] of message.matchAll(/("(?:\\.|[^"\\])*")(\s*:)?|[{}\[\]]/g)) {
+    if (string !== undefined) {
+      if (depth !== 1 || colon === undefined) continue;
+      const key = JSON.parse(string);
+      if (keys.has(key)) return true;
+      keys.add(key);
+    } else if (token === '{' || token === '[') {
+      depth += 1;
+    } else {
+      depth -= 1;
+    }
+  }
+  return false;
+}
+
 export function parseResponseMessage(message, authority) {
   const { requestId, allowed, kind } = authority ?? {};
   if (typeof message !== 'string' || typeof requestId !== 'string' ||
@@ -1246,6 +1266,7 @@ export function parseResponseMessage(message, authority) {
   if (!parsed || parsed.v !== 1 || parsed.requestId !== requestId || typeof parsed.decision !== 'string') {
     return null;
   }
+  if (hasDuplicateResponseKeys(message)) return null;
   const decision = parsed.decision.trim();
   if (!decisions.has(decision)) return null;
 

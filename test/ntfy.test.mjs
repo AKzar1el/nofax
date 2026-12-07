@@ -756,6 +756,21 @@ test('malformed UTF-8 in an ntfy poll event cannot produce an approval', async (
   }), (error) => error?.message === 'NOFAX_NTFY_POLL_NETWORK');
 });
 
+test('ntfy poll ignores ambiguous response envelopes before a valid human decision', async () => {
+  const requestId = 'synthetic-request-id';
+  const ambiguous = '{"v":1,"requestId":"synthetic-request-id","decision":"deny","decision":"allow"}';
+  const event = (message) => JSON.stringify({ event: 'message', message }) + '\n';
+  const valid = event(JSON.stringify({ v: 1, requestId, decision: 'deny' }));
+  for (const [body, expected] of [[event(ambiguous), null], [event(ambiguous) + valid, { decision: 'deny' }]]) {
+    const result = await pollRemoteResponse({
+      config, responseTopic: 'nofax_r_synthetic_private_response_capability',
+      requestId, allowed: ['allow', 'deny'], kind: 'approval',
+      fetchImpl: async () => new Response(body)
+    });
+    assert.deepEqual(result, expected);
+  }
+});
+
 test('ntfy poll accepts multibyte UTF-8 split across stream chunks', async () => {
   const requestId = 'synthetic-request-id';
   const decision = JSON.stringify({ v: 1, requestId, decision: 'allow' });
