@@ -153,11 +153,29 @@ function writeJson(stream, value) {
   stream.write(`${JSON.stringify(value)}\n`);
 }
 
+function assertWellFormedHookStrings(input) {
+  // Valid UTF-8 JSON can still decode escaped lone surrogates. Check keys and
+  // values before approval; an iterative walk avoids recursion on deep input.
+  const pending = [input];
+  while (pending.length > 0) {
+    const value = pending.pop();
+    if (typeof value === 'string') {
+      if (!value.isWellFormed()) throw new SyntaxError('Malformed hook string');
+    } else if (value !== null && typeof value === 'object') {
+      for (const key of Object.keys(value)) {
+        if (!key.isWellFormed()) throw new SyntaxError('Malformed hook key');
+        pending.push(value[key]);
+      }
+    }
+  }
+}
+
 async function runHook(adapter, deps) {
   const inputText = await readStdin(deps.stdinText, deps.stdinStream);
   let input;
   try {
     input = parseUniqueEnvelope(inputText, { nested: true });
+    assertWellFormedHookStrings(input);
   } catch {
     throw new Error('NOFAX_HOOK_INVALID_JSON');
   }

@@ -951,6 +951,56 @@ test('direct hook stdinText rejects lone UTF-16 surrogates before approval', asy
   }
 });
 
+test('JSON-escaped lone surrogates in hook keys or values fall back before remote effects', async () => {
+  for (const adapter of ['claude', 'codex', 'gemini']) {
+    const event = adapter === 'gemini' ? 'BeforeTool' : 'PermissionRequest';
+    const base = { hook_event_name: event, tool_name: 'Bash' };
+    const cases = [
+      { ...base, tool_name: 'Bash\uD800', tool_input: {} },
+      { ...base, cwd: '/repo\uDC00', tool_input: {} },
+      { ...base, tool_input: { command: 'echo \uD800' } },
+      { ...base, tool_input: { args: [{ ['path\uDC00']: 'value' }] } },
+      { ...base, tool_input: { args: ['\uDC00'] } }
+    ];
+    if (adapter === 'gemini') {
+      cases.push({ hook_event_name: 'Notification', message: 'status\uD800' });
+    }
+    for (const input of cases) {
+      const stdinText = JSON.stringify(input);
+      assert.equal(stdinText.isWellFormed(), true);
+      const stdout = capture();
+      const stderr = capture();
+      let effects = 0;
+      const code = await runCli(['hook', adapter], {
+        stdinText, stdout, stderr,
+        loadConfigImpl: async () => { effects += 1; return {}; },
+        requestApprovalImpl: async () => { effects += 1; return { decision: 'allow' }; },
+        sendNotificationImpl: async () => { effects += 1; }
+      });
+      assert.equal(code, 0, adapter);
+      assert.equal(effects, 0, `${adapter} must not load config or contact a phone for malformed decoded text`);
+      assert.match(stderr.read(), /NOFAX_HOOK_INVALID_JSON/);
+      assert.equal(stdout.read(), adapter === 'gemini' ? '{"decision":"ask"}\n' : '');
+    }
+  }
+});
+
+test('hook JSON accepts paired escaped surrogates and literal escape text', async () => {
+  const stdout = capture();
+  const stderr = capture();
+  let approvals = 0;
+  const code = await runCli(['hook', 'codex'], {
+    stdinText: '{"hook_event_name":"PermissionRequest","tool_name":"Bash","tool_input":{"\\uD83E\\uDD84":["\\uD83E\\uDD84","\\\\uD800"]}}',
+    stdout, stderr,
+    loadConfigImpl: async () => ({}),
+    requestApprovalImpl: async () => { approvals += 1; return { decision: 'deny' }; }
+  });
+  assert.equal(code, 0);
+  assert.equal(approvals, 1);
+  assert.equal(JSON.parse(stdout.read()).hookSpecificOutput.decision.behavior, 'deny');
+  assert.equal(stderr.read(), '');
+});
+
 test('streamed hook input stops at the byte limit before consuming later chunks', async () => {
   let yielded = 0;
   let sideEffects = 0;
