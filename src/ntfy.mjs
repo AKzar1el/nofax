@@ -409,8 +409,11 @@ export function normalizeOptions(options) {
   // Track fallback captions at the rendered grapheme's actual position;
   // replacing a matching literal caption can fold the wrong choice segment.
   const displayKey = (label) => label.normalize('NFKC');
+  // Some phone fonts ignore emoji/text presentation selectors. Keep the
+  // rendered label unchanged, but also compare the selector-free fallback.
+  const fallbackKey = (label) => displayKey(label).replace(/[\ufe0e\ufe0f]/gu, '');
   if (new Set(normalized.map((option) => displayKey(option.label))).size !== normalized.length ||
-      new Set(normalized.map((option) => displayKey(option.fallback))).size !== normalized.length) {
+      new Set(normalized.map((option) => fallbackKey(option.fallback))).size !== normalized.length) {
     throw new Error('NOFAX_CHOICE_DUPLICATE');
   }
   return normalized.map(({ value, label }) => ({ value, label }));
