@@ -28,8 +28,9 @@ export function isTrustedMcpAuthority(request: Request, env: Env): boolean {
   if (host !== null) {
     const match = AUTHORITY.exec(host);
     if (!match || match[1].toLowerCase() !== hostname) return false;
-    const expectedPort = url.port || (url.protocol === "https:" ? "443" : "80");
-    if (match[2] && match[2] !== expectedPort) return false;
+    const defaultPort = url.protocol === "https:" ? "443" : "80";
+    // An omitted Host port denotes the scheme default, not any URL port.
+    if ((match[2] ?? defaultPort) !== (url.port || defaultPort)) return false;
   }
 
   const origin = request.headers.get("origin");
