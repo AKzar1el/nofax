@@ -470,7 +470,9 @@ export async function createRemoteRequest({
   validateTimeoutMs(publishTimeoutMs, 'NOFAX_PUBLISH_TIMEOUT_INVALID');
   // Reject invalid/cleartext credential use before persisting a pending approval.
   publishAuthorization(transportConfig, authToken);
-  await beforePublish(remote);
+  // Persistence must see the exact authority encoded in the phone actions.
+  // Keep the callback snapshot immutable without changing the returned handle.
+  await beforePublish(Object.freeze({ ...remote, allowed: Object.freeze([...allowed]) }));
   const controller = new AbortController();
   let timeoutId;
   const timeout = new Promise((resolve) => {
