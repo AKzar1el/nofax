@@ -307,6 +307,30 @@ describe("remote ntfy publisher", () => {
       registeredFlag + " \u{1f3f4}[tag:ab] " + ideographicVariant);
   });
 
+  it("exposes the remaining default-ignorable code points in remote notices", async () => {
+    for (const point of [0x180b, 0x180c, 0x180d, 0x180f, 0xfff0, 0xfff8, 0xe0000, 0xe0002, 0xe0080, 0xe01f0, 0xe0fff]) {
+      const hidden = String.fromCodePoint(point);
+      const escaped = point <= 0xffff
+        ? "\\u" + point.toString(16).padStart(4, "0")
+        : "\\u{" + point.toString(16) + "}";
+      let payload: { title: string; message: string } | undefined;
+      const fetchImpl = (async (_url: RequestInfo | URL, init?: RequestInit) => {
+        payload = JSON.parse(String(init?.body));
+        return new Response("ok", { status: 200 });
+      }) as typeof fetch;
+
+      await publishNotification({
+        env: env(),
+        title: "A" + hidden + "pproval",
+        message: "De" + hidden + "ny\nStill pending",
+        fetchImpl
+      });
+
+      expect(payload?.title).toBe("A" + escaped + "pproval");
+      expect(payload?.message).toBe("De" + escaped + "ny\nStill pending");
+    }
+  });
+
   it("bounds notification payloads after expanding unsafe display controls", async () => {
     let payload: { title: string; message: string } | undefined;
     const fetchImpl = (async (_url: RequestInfo | URL, init?: RequestInit) => {

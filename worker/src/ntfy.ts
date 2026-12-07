@@ -29,11 +29,8 @@ function visibleNotificationText(value: string): string {
       if (/\p{Unified_Ideograph}/u.test(characters[index - 1] ?? "")) return character;
       return `\\u${character.codePointAt(0)!.toString(16).padStart(4, "0")}`;
     }
-    if (/[\u{e0001}\u{e0020}-\u{e007f}]/u.test(character) ||
-        (/[\u{e0100}-\u{e01ef}]/u.test(character) &&
-          !/\p{Unified_Ideograph}/u.test(characters[index - 1] ?? ""))) {
-      return "\\u{" + character.codePointAt(0)!.toString(16) + "}";
-    }
+    if (/[\u{e0100}-\u{e01ef}]/u.test(character) &&
+        /\p{Unified_Ideograph}/u.test(characters[index - 1] ?? "")) return character;
     if (character === "\ufe0e" || character === "\ufe0f") {
       // Keep genuine emoji presentation and keycaps, not invisible selectors
       // inserted into ordinary words that describe approval decisions.
@@ -54,9 +51,15 @@ function visibleNotificationText(value: string): string {
       }
       return `\\u${character.codePointAt(0)!.toString(16).padStart(4, "0")}`;
     }
-    // Blank Hangul/Braille fillers can disguise approval words.
-    return character.replace(/[\x00-\x09\x0b-\x1f\x7f-\x9f\u00ad\u034f\u061c\u115f-\u1160\u180e\u200b\u200e-\u200f\u2028-\u202e\u2060-\u206f\u2800\u3164\uffa0\ufff9-\ufffb\ufeff]/gu,
-      (control) => `\\u${control.codePointAt(0)!.toString(16).padStart(4, "0")}`);
+    // Match the CLI's full default-ignorable coverage, including astral points.
+    // Braille blank and interlinear annotations are not default-ignorable.
+    if (/[\p{Default_Ignorable_Code_Point}\x00-\x09\x0b-\x1f\x7f-\x9f\u2028\u2029\u2800\ufff9-\ufffb]/u.test(character)) {
+      const point = character.codePointAt(0)!;
+      return point <= 0xffff
+        ? "\\u" + point.toString(16).padStart(4, "0")
+        : "\\u{" + point.toString(16) + "}";
+    }
+    return character;
   };
   let characterIndex = 0;
   return [...notificationSegmenter.segment(value)].map(({ segment }) => {
