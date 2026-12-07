@@ -31,6 +31,17 @@ test('parseResponseMessage rejects ambiguous duplicate envelope keys', () => {
   });
 });
 
+test('parseResponseMessage scans escape-heavy JSON without confusing values and keys', () => {
+  const authority = { requestId: 'nfx_test', kind: 'approval', allowed: ['allow', 'deny'] };
+  const escaped = JSON.stringify('\\"{[\\]}'.repeat(8192));
+  const prefix = '{"v":1,"requestId":"nfx_test","decision":"allow","metadata":';
+  const nested = `{"decision":"deny","decision":"allow","escaped":${escaped}}`;
+  assert.deepEqual(parseResponseMessage(`${prefix}${nested}}`, authority), { decision: 'allow' });
+  assert.deepEqual(parseResponseMessage(`${prefix}${escaped},"other"\t\r\n :true}`, authority), { decision: 'allow' });
+  assert.equal(parseResponseMessage(`${prefix}${escaped},"dec\\u0069sion"\t\r\n :"deny"}`, authority), null);
+  assert.equal(parseResponseMessage(`${prefix}[${nested}],"metadata":null}`, authority), null);
+});
+
 test('parseResponseMessage fails closed on malformed decision authority', () => {
   const message = JSON.stringify({ v: 1, requestId: 'nfx_test', decision: 'allow' });
   for (const allowed of [undefined, null, 'disallow', { includes: () => true },
