@@ -378,6 +378,33 @@ test('supplementary invisible controls expand before ntfy payload limits are enf
   assert.match(payload.message, /\\u\{e0061\}/);
 });
 
+test('notification and approval text exposes remaining default-ignorable code points', async () => {
+  for (const point of [0x180b, 0x180c, 0x180d, 0x180f, 0xfff0, 0xfff8, 0xe0000, 0xe0002, 0xe0080, 0xe01f0, 0xe0fff]) {
+    const hidden = String.fromCodePoint(point);
+    const escaped = point <= 0xffff
+      ? `\\u${point.toString(16).padStart(4, '0')}`
+      : `\\u{${point.toString(16)}}`;
+    for (const publish of [sendNotification, createRemoteRequest]) {
+      let payload;
+      await publish({
+        config,
+        title: `A${hidden}pproval`,
+        message: `Review${hidden}now`,
+        options: [{ value: 'allow', label: 'Allow' }, { value: 'deny', label: 'Deny' }],
+        fetchImpl: async (_url, init) => {
+          payload = JSON.parse(init.body);
+          return jsonResponse({ id: 'synthetic' });
+        }
+      });
+      assert.equal(payload.title, `A${escaped}pproval`, `U+${point.toString(16)} title`);
+      assert.equal(payload.message, `Review${escaped}now`, `U+${point.toString(16)} message`);
+      if (publish === createRemoteRequest) {
+        assert.deepEqual(payload.actions.map((action) => JSON.parse(action.body).decision), ['allow', 'deny']);
+      }
+    }
+  }
+});
+
 test('local ntfy display escaping still enforces title and UTF-8 message bounds', async () => {
   let payload;
   const fetchImpl = async (_url, init) => {

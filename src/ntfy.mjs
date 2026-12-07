@@ -30,10 +30,7 @@ function visibleNotificationText(value) {
     const visible = tagCode === null
       ? graphemeCharacters.map((character, index) => {
         const previous = characters[characterIndex + index - 1] ?? '';
-        if (/[\u{e0001}\u{e0020}-\u{e007f}]/u.test(character) ||
-            (/[\u{e0100}-\u{e01ef}]/u.test(character) && !/\p{Unified_Ideograph}/u.test(previous))) {
-          return '\\u{' + character.codePointAt(0).toString(16) + '}';
-        }
+        if (/[\u{e0100}-\u{e01ef}]/u.test(character) && /\p{Unified_Ideograph}/u.test(previous)) return character;
         return visibleNotificationCharacter(character, characters, characterIndex + index);
       }).join('')
       : RGI_EMOJI_TAG_FLAGS.has(tagCode) ? segment : '\u{1f3f4}[tag:' + tagCode + ']';
@@ -76,9 +73,15 @@ function visibleNotificationCharacter(character, characters, index) {
     }
     return `\\u${character.codePointAt(0).toString(16).padStart(4, '0')}`;
   }
-  // Blank Hangul/Braille fillers can disguise approval words.
-  return character.replace(/[\x00-\x09\x0b-\x1f\x7f-\x9f\u00ad\u034f\u061c\u115f-\u1160\u180e\u200b\u200e-\u200f\u2028-\u202e\u2060-\u206f\u2800\u3164\uffa0\ufff9-\ufffb\ufeff]/gu,
-    (control) => `\\u${control.codePointAt(0).toString(16).padStart(4, '0')}`);
+  // Cover the entire default-ignorable property, not just known controls.
+  // Braille blank and interlinear annotations are not default-ignorable.
+  if (/[\p{Default_Ignorable_Code_Point}\x00-\x09\x0b-\x1f\x7f-\x9f\u2028\u2029\u2800\ufff9-\ufffb]/u.test(character)) {
+    const point = character.codePointAt(0);
+    return point <= 0xffff
+      ? `\\u${point.toString(16).padStart(4, '0')}`
+      : `\\u{${point.toString(16)}}`;
+  }
+  return character;
 }
 
 function visibleActionCharacter(character, characters, index) {
