@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { homedir } from 'node:os';
 import { isAbsolute, join, resolve } from 'node:path';
 import { createPhoneTopic } from './protocol.mjs';
+import { parseUniqueEnvelope } from './json-envelope.mjs';
 
 export const DEFAULT_SERVER = 'https://ntfy.sh';
 export const DEFAULT_TIMEOUT_SECONDS = 300;
@@ -38,7 +39,7 @@ async function readConfigJson(path) {
     } catch {
       throw new Error('NOFAX_CONFIG_INVALID_UTF8');
     }
-    return JSON.parse(json);
+    return parseUniqueEnvelope(json);
   } finally {
     await file.close();
   }

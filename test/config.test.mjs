@@ -152,6 +152,40 @@ test('force recovery of corrupt saved config requires explicit server instead of
   assert.deepEqual(await loadConfig({ home }), recovered);
 });
 
+test('duplicate config envelope keys cannot silently change the notification destination', async (t) => {
+  const home = await mkdtemp(join(tmpdir(), 'nofax-config-duplicate-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const original = await initConfig({ home, server: 'https://private.example.invalid', timeoutSeconds: 725 });
+  const path = join(home, 'config.json');
+  const encoded = JSON.stringify(original);
+  const ambiguous = [
+    '{"server":"https://other.example.invalid",' + encoded.slice(1),
+    '{"ser\\u0076er":"https://other.example.invalid",' + encoded.slice(1),
+    '{"topic":"nofax_abcdefghijklmnopqrstuvwxyzABCDEF",' + encoded.slice(1),
+    '{"timeoutSeconds":5,' + encoded.slice(1)
+  ];
+  for (const saved of ambiguous) {
+    await writeFile(path, saved, 'utf8');
+    await assert.rejects(loadConfig({ home }), /NOFAX_CONFIG_INVALID_JSON/);
+    await assert.rejects(initConfig({ home }), /NOFAX_CONFIG_INVALID_JSON/);
+    await assert.rejects(initConfig({ home, force: true }), /NOFAX_SERVER_REQUIRES_EXPLICIT_REPLACEMENT/);
+    assert.equal(await readFile(path, 'utf8'), saved);
+  }
+  const recovered = await initConfig({ home, force: true, server: original.server, timeoutSeconds: original.timeoutSeconds });
+  assert.equal(recovered.server, original.server);
+  assert.equal(recovered.timeoutSeconds, original.timeoutSeconds);
+  assert.notEqual(recovered.topic, original.topic);
+  assert.deepEqual(await loadConfig({ home }), recovered);
+});
+
+test('nested config metadata does not collide with envelope keys', async (t) => {
+  const home = await mkdtemp(join(tmpdir(), 'nofax-config-nested-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const original = await initConfig({ home });
+  await writeFile(join(home, 'config.json'), JSON.stringify({ ...original, metadata: { server: 'unrelated', text: '"server":' } }), 'utf8');
+  assert.deepEqual(await loadConfig({ home }), original);
+});
+
 test('force recovery rejects an explicit null server without replacing the saved config', async (t) => {
   const home = await mkdtemp(join(tmpdir(), 'nofax-config-null-server-'));
   t.after(() => rm(home, { recursive: true, force: true }));
