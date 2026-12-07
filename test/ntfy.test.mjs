@@ -771,6 +771,26 @@ test('ntfy poll ignores ambiguous response envelopes before a valid human decisi
   }
 });
 
+test('ntfy poll ignores explicitly mismatched transport topics before a valid decision', async () => {
+  const requestId = 'synthetic-request-id';
+  const responseTopic = 'nofax_r_synthetic_private_response_capability';
+  const event = (decision, topic) => JSON.stringify({
+    event: 'message', topic, message: JSON.stringify({ v: 1, requestId, decision })
+  }) + '\n';
+  const poll = (body) => pollRemoteResponse({
+    config, responseTopic, requestId, allowed: ['allow', 'deny'], kind: 'approval',
+    fetchImpl: async () => new Response(body)
+  });
+  for (const topic of ['other-topic', responseTopic.toUpperCase(), null, 123, [responseTopic]]) {
+    const wrong = event('allow', topic);
+    assert.equal(await poll(wrong), null);
+    assert.deepEqual(await poll(wrong + event('deny', responseTopic)), { decision: 'deny' });
+  }
+  assert.deepEqual(await poll(event('allow', responseTopic)), { decision: 'allow' });
+  // Compatible brokers may omit topic metadata on a single-topic endpoint.
+  assert.deepEqual(await poll(event('deny', undefined)), { decision: 'deny' });
+});
+
 test('ntfy poll ignores duplicate transport envelope keys before a valid decision', async () => {
   const requestId = 'synthetic-request-id';
   const message = (decision) => JSON.stringify(JSON.stringify({ v: 1, requestId, decision }));
