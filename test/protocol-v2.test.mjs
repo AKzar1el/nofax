@@ -9,6 +9,39 @@ test('parseResponseMessage returns a structured allow response', () => {
   assert.deepEqual(result, { decision: 'allow' });
 });
 
+test('parseResponseMessage rejects ambiguous duplicate envelope keys', () => {
+  const authority = { requestId: 'nfx_test', kind: 'approval', allowed: ['allow', 'deny', 'refine'] };
+  for (const message of [
+    '{"v":1,"requestId":"nfx_test","decision":"deny","decision":"allow"}',
+    '{"v":1,"requestId":"nfx_test","decision":"deny","dec\\u0069sion":"allow"}',
+    '{"v":2,"v":1,"requestId":"nfx_test","decision":"allow"}',
+    '{"v":1,"requestId":"other","requestId":"nfx_test","decision":"allow"}',
+    '{"v":1,"requestId":"nfx_test","decision":"refine","text":"stop","text":"continue"}',
+    '{"v":1,"requestId":"nfx_test","decision":"allow","decision":"allow"}'
+  ]) {
+    assert.equal(parseResponseMessage(message, authority), null, message);
+  }
+  const valid = JSON.stringify({
+    v: 1, requestId: 'nfx_test', decision: 'refine',
+    text: 'Keep {"decision":"deny"} as an example',
+    metadata: [{ decision: 'deny', text: 'nested' }]
+  });
+  assert.deepEqual(parseResponseMessage(valid, authority), {
+    decision: 'refine', text: 'Keep {"decision":"deny"} as an example'
+  });
+});
+
+test('parseResponseMessage scans escape-heavy JSON without confusing values and keys', () => {
+  const authority = { requestId: 'nfx_test', kind: 'approval', allowed: ['allow', 'deny'] };
+  const escaped = JSON.stringify('\\"{[\\]}'.repeat(8192));
+  const prefix = '{"v":1,"requestId":"nfx_test","decision":"allow","metadata":';
+  const nested = `{"decision":"deny","decision":"allow","escaped":${escaped}}`;
+  assert.deepEqual(parseResponseMessage(`${prefix}${nested}}`, authority), { decision: 'allow' });
+  assert.deepEqual(parseResponseMessage(`${prefix}${escaped},"other"\t\r\n :true}`, authority), { decision: 'allow' });
+  assert.equal(parseResponseMessage(`${prefix}${escaped},"dec\\u0069sion"\t\r\n :"deny"}`, authority), null);
+  assert.equal(parseResponseMessage(`${prefix}[${nested}],"metadata":null}`, authority), null);
+});
+
 test('parseResponseMessage fails closed on malformed decision authority', () => {
   const message = JSON.stringify({ v: 1, requestId: 'nfx_test', decision: 'allow' });
   for (const allowed of [undefined, null, 'disallow', { includes: () => true },
