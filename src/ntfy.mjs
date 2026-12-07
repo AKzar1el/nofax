@@ -594,6 +594,10 @@ export async function pollRemoteResponse({ config, responseTopic, requestId, all
   }
   let timeoutId;
   const controller = timeoutMs === undefined ? null : new AbortController();
+  // Timers can be delayed by a busy event loop while a response promise
+  // still resolves. Check the monotonic deadline at decision boundaries too.
+  const deadline = controller === null ? null : performance.now() + timeoutMs;
+  const expired = () => deadline !== null && performance.now() >= deadline;
   const timeout = controller === null
     ? null
     : new Promise((resolve) => {
@@ -626,6 +630,11 @@ export async function pollRemoteResponse({ config, responseTopic, requestId, all
       void Promise.resolve(request).then(releaseResponseBody, () => {});
       return null;
     }
+    if (expired()) {
+      controller.abort();
+      releaseResponseBody(response);
+      return null;
+    }
     await ensureOk(response, 'NOFAX_NTFY_POLL');
 
     let text;
@@ -639,8 +648,9 @@ export async function pollRemoteResponse({ config, responseTopic, requestId, all
     }
     // Cancellation can finish a partial read just before the timeout promise.
     // Never parse that partial body as a human decision after the deadline.
-    if (text === POLL_TIMEOUT || controller?.signal.aborted) return null;
-    return parseNtfyPoll(text, requestId, decisionAuthority, kind, responseTopic);
+    if (text === POLL_TIMEOUT || controller?.signal.aborted || expired()) return null;
+    const decision = parseNtfyPoll(text, requestId, decisionAuthority, kind, responseTopic);
+    return expired() ? null : decision;
   } finally {
     if (timeoutId !== undefined) clearTimeout(timeoutId);
   }

@@ -706,6 +706,42 @@ test('direct ntfy poll rejects invalid timeout hints before network access', asy
   assert.equal(fetches, 0, 'invalid poll deadlines must never contact ntfy');
 });
 
+test('direct ntfy poll rejects decisions after elapsed deadlines even before timer callbacks run', async () => {
+  const requestId = 'synthetic-request-id';
+  const body = JSON.stringify({
+    event: 'message', message: JSON.stringify({ v: 1, requestId, decision: 'allow' })
+  }) + '\n';
+  const options = {
+    config, responseTopic: 'synthetic_response_capability', requestId,
+    allowed: ['allow', 'deny'], kind: 'approval'
+  };
+  // Synchronously delay the event loop so promise continuations win the race
+  // against the overdue timeout callback, as they can under CPU contention.
+  const stall = () => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 45);
+  let cancelled = 0;
+  const lateHeaders = await pollRemoteResponse({
+    ...options, timeoutMs: 20,
+    fetchImpl: async () => {
+      stall();
+      return new Response(new ReadableStream({
+        start(controller) { controller.enqueue(Buffer.from(body)); controller.close(); },
+        cancel() { cancelled += 1; }
+      }));
+    }
+  });
+  assert.equal(lateHeaders, null);
+  assert.equal(cancelled, 1, 'an overdue unread response body must be released');
+
+  const lateBody = await pollRemoteResponse({
+    ...options, timeoutMs: 20,
+    fetchImpl: async () => ({ ok: true, text: async () => { stall(); return body; } })
+  });
+  assert.equal(lateBody, null);
+  assert.deepEqual(await pollRemoteResponse({
+    ...options, timeoutMs: 1000, fetchImpl: async () => new Response(body)
+  }), { decision: 'allow' });
+});
+
 test('direct ntfy poll rejects malformed response-topic segments before transport', async () => {
   const calls = [];
   const options = {
