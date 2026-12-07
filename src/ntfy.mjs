@@ -512,7 +512,7 @@ function snapshotAllowedDecisions(allowed) {
     Object.hasOwn(allowed, index) ? allowed[index] : undefined);
 }
 
-function parseNtfyPoll(text, requestId, allowed, kind) {
+function parseNtfyPoll(text, requestId, allowed, kind, responseTopic) {
   for (const line of text.split(/\r?\n/)) {
     if (!line.trim()) continue;
     let event;
@@ -522,6 +522,9 @@ function parseNtfyPoll(text, requestId, allowed, kind) {
       continue;
     }
     if (event?.event !== 'message') continue;
+    // A provider that reports a topic must agree with the requested capability.
+    // Preserve compatibility with single-topic brokers that omit this field.
+    if (Object.hasOwn(event, 'topic') && event.topic !== responseTopic) continue;
     const response = parseResponseMessage(event.message, { requestId, allowed, kind });
     if (response !== null) return response;
   }
@@ -637,7 +640,7 @@ export async function pollRemoteResponse({ config, responseTopic, requestId, all
     // Cancellation can finish a partial read just before the timeout promise.
     // Never parse that partial body as a human decision after the deadline.
     if (text === POLL_TIMEOUT || controller?.signal.aborted) return null;
-    return parseNtfyPoll(text, requestId, decisionAuthority, kind);
+    return parseNtfyPoll(text, requestId, decisionAuthority, kind, responseTopic);
   } finally {
     if (timeoutId !== undefined) clearTimeout(timeoutId);
   }
