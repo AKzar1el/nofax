@@ -6,6 +6,7 @@ import { handleClaudePermissionRequest } from './adapters/claude.mjs';
 import { handleCodexPermissionRequest } from './adapters/codex.mjs';
 import { handleGeminiHook } from './adapters/gemini.mjs';
 import { redactDiagnosticSecrets } from './protocol.mjs';
+import { parseUniqueEnvelope } from './json-envelope.mjs';
 
 const HELP = `nofax - remote approvals and notifications for coding agents\n\nUsage:\n  nofax --version\n  nofax init [--server URL] [--topic TOPIC] [--timeout SECONDS] [--force]\n  nofax doctor\n  nofax test\n  nofax pending [--limit N]\n  nofax notify [--title TITLE] MESSAGE...\n  nofax approve [--title TITLE] MESSAGE...\n  nofax refine [--title TITLE] MESSAGE...\n  nofax mcp\n  nofax config [--show-topic]\n  nofax hook claude\n  nofax hook codex\n  nofax hook gemini\n\nEnvironment:\n  NOFAX_HOME   Override ~/.nofax\n`;
 
@@ -156,7 +157,7 @@ async function runHook(adapter, deps) {
   const inputText = await readStdin(deps.stdinText, deps.stdinStream);
   let input;
   try {
-    input = JSON.parse(inputText);
+    input = parseUniqueEnvelope(inputText);
   } catch {
     throw new Error('NOFAX_HOOK_INVALID_JSON');
   }
