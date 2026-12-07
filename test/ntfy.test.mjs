@@ -771,6 +771,35 @@ test('ntfy poll ignores ambiguous response envelopes before a valid human decisi
   }
 });
 
+test('ntfy poll ignores duplicate transport envelope keys before a valid decision', async () => {
+  const requestId = 'synthetic-request-id';
+  const message = (decision) => JSON.stringify(JSON.stringify({ v: 1, requestId, decision }));
+  const allow = message('allow');
+  const deny = message('deny');
+  const valid = `{"event":"message","message":${deny}}\n`;
+  const ambiguous = [
+    `{"event":"keepalive","event":"message","message":${allow}}\n`,
+    `{"event":"message","message":${deny},"message":${allow}}\n`,
+    `{"event":"message","message":${deny},"m\\u0065ssage":${allow}}\n`
+  ];
+  for (const line of ambiguous) {
+    for (const [body, expected] of [[line, null], [line + valid, { decision: 'deny' }]]) {
+      const result = await pollRemoteResponse({
+        config, responseTopic: 'nofax_r_synthetic_private_response_capability',
+        requestId, allowed: ['allow', 'deny'], kind: 'approval',
+        fetchImpl: async () => new Response(body)
+      });
+      assert.deepEqual(result, expected);
+    }
+  }
+  const nested = `{"event":"message","message":${deny},"metadata":{"event":"a","event":"b"}}\n`;
+  assert.deepEqual(await pollRemoteResponse({
+    config, responseTopic: 'nofax_r_synthetic_private_response_capability',
+    requestId, allowed: ['allow', 'deny'], kind: 'approval',
+    fetchImpl: async () => new Response(nested)
+  }), { decision: 'deny' });
+});
+
 test('ntfy poll accepts multibyte UTF-8 split across stream chunks', async () => {
   const requestId = 'synthetic-request-id';
   const decision = JSON.stringify({ v: 1, requestId, decision: 'allow' });
