@@ -2030,6 +2030,33 @@ test('choice transport rejects compatibility-equivalent visible labels before si
   assert.equal(published, 0);
 });
 
+test('choice transport rejects emoji presentation variants with identical fallback labels', async () => {
+  for (const [first, second] of [
+    ['Review \u2764', 'Review \u2764\ufe0f'],
+    ['Review \u2764\ufe0e', 'Review \u2764\ufe0f'],
+    ['Pick 1\u20e3', 'Pick 1\ufe0f\u20e3'],
+    ['Review \u2764\ufe0f later', 'Review \u2764 later']
+  ]) {
+    let persisted = 0;
+    let published = 0;
+    await assert.rejects(() => createRemoteRequest({
+      config,
+      title: 'Pick',
+      message: 'Choose',
+      options: [{ value: 'first', label: first }, { value: 'second', label: second }],
+      beforePublish: async () => { persisted += 1; },
+      fetchImpl: async () => { published += 1; return jsonResponse({ id: 'unexpected' }); }
+    }), /NOFAX_CHOICE_DUPLICATE/);
+    assert.equal(persisted, 0);
+    assert.equal(published, 0);
+  }
+  const distinct = [
+    { value: 'first', label: 'Review \u2764\ufe0f' },
+    { value: 'second', label: 'Review \u2b50\ufe0f' }
+  ];
+  assert.deepEqual(normalizeOptions(distinct), distinct);
+});
+
 test('choice transport rejects Unicode tag flags indistinguishable on tag-unaware phones', async () => {
   const flag = (...tags) => String.fromCodePoint(0x1f3f4, ...[...tags].map((tag) =>
     0xe0000 + tag.codePointAt(0)), 0xe007f);
