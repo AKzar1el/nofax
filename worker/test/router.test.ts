@@ -99,6 +99,28 @@ describe("bounded remote Worker router", () => {
     }
   });
 
+  it("requires a supplied Host authority to match the effective URL port", async () => {
+    const cases = [
+      { url: "https://nofax.example/mcp", host: "nofax.example", status: 200 },
+      { url: "https://nofax.example/mcp", host: "nofax.example:443", status: 200 },
+      { url: "https://nofax.example/mcp", host: "nofax.example:8443", status: 403 },
+      { url: "https://nofax.example:8443/mcp", host: "nofax.example", status: 403 },
+      { url: "https://nofax.example:8443/mcp", host: "nofax.example:443", status: 403 },
+      { url: "https://nofax.example:8443/mcp", host: "nofax.example:8443", status: 200 }
+    ];
+    for (const { url, host, status } of cases) {
+      let calls = 0;
+      const request = new Request(url, {
+        headers: { authorization: `Bearer ${env().NOFAX_REMOTE_KEY}`, host }
+      });
+      const response = await routeRequest(request, env(), ctx, {
+        mcpImpl: async () => { calls += 1; return new Response("mcp-ok"); }
+      });
+      expect(response.status, `${url} / ${host}`).toBe(status);
+      expect(calls, `${url} / ${host}`).toBe(status === 200 ? 1 : 0);
+    }
+  });
+
   it("accepts authenticated originless CLI requests and exact same-origin browser requests", async () => {
     for (const origin of [null, "https://nofax.example"]) {
       const headers = new Headers({
