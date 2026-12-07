@@ -1593,6 +1593,23 @@ test('requestChoice enforces ntfy three-action limit and returns a selected opti
   assert.equal(result.decision, 'b');
 });
 
+test('blocking choices reject the timeout sentinel before any publication', async () => {
+  let fetchCalls = 0;
+  for (const options of [
+    ['timeout'],
+    [{ value: ' timeout ', label: 'Wait until deadline' }, { value: 'ship', label: 'Ship' }]
+  ]) {
+    await assert.rejects(() => requestChoice({
+      config,
+      title: 'Pick',
+      message: 'Choose',
+      options,
+      fetchImpl: async () => { fetchCalls += 1; throw new Error('unexpected fetch'); }
+    }), /NOFAX_CHOICE_TIMEOUT_RESERVED/);
+  }
+  assert.equal(fetchCalls, 0);
+});
+
 test('string choice options use the same validation and bounds as object choices', async () => {
   const noFetch = async () => {
     throw new Error('unexpected fetch');
