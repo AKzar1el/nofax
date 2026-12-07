@@ -2,6 +2,7 @@ import { chmod, link, mkdir, open, opendir, unlink, writeFile } from 'node:fs/pr
 import { join } from 'node:path';
 import { normalizeServer, resolveNofaxHome, validateTopic } from './config.mjs';
 import { boundRefinementText } from './response-text.mjs';
+import { parseUniqueEnvelope } from './json-envelope.mjs';
 
 const REQUEST_ID = /^nfx_[A-Za-z0-9_-]{20,80}$/;
 const RESPONSE_TOPIC = /^nofax_r_[A-Za-z0-9_-]{20,120}$/;
@@ -154,7 +155,7 @@ async function readBoundedRecord(path, tooLargeCode, invalidUtf8Code) {
 
 async function loadTerminalClaim(path, requestId) {
   try {
-    const terminal = validateRequest(JSON.parse(await readBoundedRecord(path, 'NOFAX_REQUEST_TERMINAL_TOO_LARGE', 'NOFAX_REQUEST_TERMINAL_INVALID_UTF8')));
+    const terminal = validateRequest(parseUniqueEnvelope(await readBoundedRecord(path, 'NOFAX_REQUEST_TERMINAL_TOO_LARGE', 'NOFAX_REQUEST_TERMINAL_INVALID_UTF8')));
     if (terminal.status !== 'resolved') throw new Error('NOFAX_REQUEST_TERMINAL_INVALID');
     if (terminal.requestId !== requestId) throw new Error('NOFAX_REQUEST_ID_MISMATCH');
     return terminal;
@@ -212,7 +213,7 @@ export async function discardPendingRequest({ home, env, requestId }) {
   const { file, terminal } = paths({ home, env, requestId });
   if (await loadTerminalClaim(terminal, requestId) !== null) return false;
   try {
-    const current = validateRequest(JSON.parse(await readBoundedRecord(file, 'NOFAX_REQUEST_TOO_LARGE', 'NOFAX_REQUEST_INVALID_UTF8')));
+    const current = validateRequest(parseUniqueEnvelope(await readBoundedRecord(file, 'NOFAX_REQUEST_TOO_LARGE', 'NOFAX_REQUEST_INVALID_UTF8')));
     if (current.requestId !== requestId) throw new Error('NOFAX_REQUEST_ID_MISMATCH');
     if (current.status !== 'pending') return false;
     await unlink(file);
@@ -229,7 +230,7 @@ export async function loadRequest({ home, env, requestId }) {
   const claimed = await loadTerminalClaim(terminal, requestId);
   if (claimed !== null) return claimed;
   try {
-    const request = validateRequest(JSON.parse(await readBoundedRecord(file, 'NOFAX_REQUEST_TOO_LARGE', 'NOFAX_REQUEST_INVALID_UTF8')));
+    const request = validateRequest(parseUniqueEnvelope(await readBoundedRecord(file, 'NOFAX_REQUEST_TOO_LARGE', 'NOFAX_REQUEST_INVALID_UTF8')));
     if (request.requestId !== requestId) throw new Error('NOFAX_REQUEST_ID_MISMATCH');
     return request;
   } catch (error) {

@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { boundRefinementText } from './response-text.mjs';
+import { hasDuplicateEnvelopeKeys } from './json-envelope.mjs';
 
 const SECRET_KEY = /(?:^|[_-])(token|password|passwd|secret|api[_-]?key|authorization|cookie|session[_-]?(?:id|key)|credential|private[_-]?key)(?:$|[_-])/i;
 const MAX_STRING = 500;
@@ -1235,36 +1236,6 @@ export function buildAgentSummary({ source, toolName, cwd, toolInput, message })
   return `${result.slice(0, end)}\n${TRUNCATION_MARKER}`;
 }
 
-function hasDuplicateResponseKeys(message) {
-  // The caller has already validated JSON syntax. Scan only envelope keys,
-  // decoding escapes so different spellings cannot conceal the same key.
-  // Walk each string once to avoid regex backtracking on untrusted input.
-  const keys = new Set();
-  let depth = 0;
-  for (let index = 0; index < message.length; index += 1) {
-    const token = message[index];
-    if (token === '"') {
-      const start = index;
-      for (index += 1; index < message.length; index += 1) {
-        if (message[index] === '\\') index += 1;
-        else if (message[index] === '"') break;
-      }
-      if (depth !== 1) continue;
-      let next = index + 1;
-      while (next < message.length && ' \t\r\n'.includes(message[next])) next += 1;
-      if (message[next] !== ':') continue;
-      const key = JSON.parse(message.slice(start, index + 1));
-      if (keys.has(key)) return true;
-      keys.add(key);
-    } else if (token === '{' || token === '[') {
-      depth += 1;
-    } else if (token === '}' || token === ']') {
-      depth -= 1;
-    }
-  }
-  return false;
-}
-
 export function parseResponseMessage(message, authority) {
   const { requestId, allowed, kind } = authority ?? {};
   if (typeof message !== 'string' || typeof requestId !== 'string' ||
@@ -1294,7 +1265,7 @@ export function parseResponseMessage(message, authority) {
   if (!parsed || parsed.v !== 1 || parsed.requestId !== requestId || typeof parsed.decision !== 'string') {
     return null;
   }
-  if (hasDuplicateResponseKeys(message)) return null;
+  if (hasDuplicateEnvelopeKeys(message)) return null;
   const decision = parsed.decision.trim();
   if (!decisions.has(decision)) return null;
 
