@@ -1073,18 +1073,33 @@ function safeSliceEnd(text, end) {
   end = graphemeSliceEnd(text, end);
   // Serialized summaries may double the backslash in a visible control
   // escape. Keep the entire spelling intact, including those backslashes.
-  for (const match of text.matchAll(/(?<!\\)\\+u(?:[0-9a-fA-F]{4}|\{[0-9a-fA-F]{1,6}\})/g)) {
+  for (const match of text.matchAll(/(?<!\\)\\+u(?:[dD][89aAbB][0-9a-fA-F]{2}\\+u[dD][c-fC-F][0-9a-fA-F]{2}|[0-9a-fA-F]{4}|\{[0-9a-fA-F]{1,6}\})/g)) {
     if (match.index >= end) break;
     if (match.index + match[0].length > end) return graphemeSliceEnd(text, match.index);
   }
   return end;
 }
 
-function escapeDisplayControls(text) {
+function escapeDisplayControls(text, json = false) {
   // Human-facing summaries must reveal hidden direction and zero-width marks,
-  // while retaining ordinary line breaks and emoji joiners.
+  // while retaining ordinary indentation, line breaks and genuine emoji.
+  const escape = (character) => {
+    const point = character.codePointAt(0);
+    if (point <= 0xffff) return '\\u' + point.toString(16).padStart(4, '0');
+    // Keep serialized property names valid JSON without changing their identity.
+    if (json) return '\\u' + character.charCodeAt(0).toString(16) + '\\u' + character.charCodeAt(1).toString(16);
+    return '\\u{' + point.toString(16) + '}';
+  };
   const characters = [...text];
   return characters.map((character, index) => {
+    if (character === '\ufe0e' || character === '\ufe0f') {
+      let before = index - 1;
+      while (before >= 0 && /\p{Emoji_Modifier}/u.test(characters[before])) before--;
+      if (/\p{Extended_Pictographic}/u.test(characters[before] ?? '') ||
+          (character === '\ufe0f' && /^[0-9#*]$/.test(characters[index - 1] ?? '') &&
+           characters[index + 1] === '\u20e3')) return character;
+      return escape(character);
+    }
     if (character === '\u200c' || character === '\u200d') {
       let before = index - 1;
       while (before >= 0 && /[\ufe0e\ufe0f\p{Emoji_Modifier}]/u.test(characters[before])) before--;
@@ -1093,10 +1108,11 @@ function escapeDisplayControls(text) {
           /\p{Extended_Pictographic}/u.test(characters[index + 1] ?? '')) {
         return character;
       }
-      return `\\u${character.codePointAt(0).toString(16).padStart(4, '0')}`;
+      return escape(character);
     }
-    return character.replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f\u00ad\u034f\u061c\u115f-\u1160\u180e\u200b\u200e-\u200f\u2028-\u202e\u2060-\u2064\u2066-\u2069\u2800\u3164\uffa0\ufeff]/gu,
-      (control) => `\\u${control.codePointAt(0).toString(16).padStart(4, '0')}`);
+    return /[\p{Default_Ignorable_Code_Point}\x00-\x08\x0b-\x1f\x7f-\x9f\u2028\u2029\u2800\ufff9-\ufffb]/u.test(character)
+      ? escape(character)
+      : character;
   }).join('');
 }
 
@@ -1195,7 +1211,9 @@ export function redactAndBound(value, options = {}) {
 function serializeBounded(value) {
   let serialized;
   try {
-    serialized = JSON.stringify(redactAndBound(value), null, 2);
+    // Redaction retains original structured keys. Escape their display only
+    // after serialization so distinct keys cannot collapse into one property.
+    serialized = escapeDisplayControls(JSON.stringify(redactAndBound(value), null, 2), true);
   } catch {
     serialized = '[unserializable]';
   }

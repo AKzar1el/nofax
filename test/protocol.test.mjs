@@ -429,6 +429,28 @@ test('approval summaries visibly escape hidden format marks but preserve emoji j
   assert.ok(outputs[1].includes(' now\nDeveloper'), 'ordinary line breaks remain readable');
 });
 
+test('approval summaries expose default-ignorable characters in values and serialized keys', () => {
+  for (const cp of [0x180b, 0x180f, 0xfe00, 0xfe0f, 0xe0061, 0xe0100, 0xfff9, 0xfffb, 0x200b]) {
+    const hidden = String.fromCodePoint(cp);
+    const input = 'ap' + hidden + 'prove';
+    const escape = cp <= 0xffff
+      ? '\\u' + cp.toString(16).padStart(4, '0')
+      : '\\u{' + cp.toString(16) + '}';
+    const visible = 'ap' + escape + 'prove';
+    assert.equal(redactAndBound(input), visible, 'string U+' + cp.toString(16));
+    const summary = buildAgentSummary({ toolInput: { [input]: 'safe detail', note: input } });
+    assert.equal(summary.includes(hidden), false, 'summary U+' + cp.toString(16));
+    const preview = JSON.parse(summary.slice('Request:\n'.length));
+    assert.equal(preview[input], 'safe detail', 'serialized key remains distinguishable');
+    assert.equal(preview.note, visible);
+  }
+  const emoji = '\u2764\ufe0f 1\ufe0f\u20e3 \u{1f469}\u{1f3fd}\u200d\u{1f4bb}';
+  assert.equal(redactAndBound(emoji), emoji);
+  assert.equal(redactAndBound('safe\tindent\nline'), 'safe\tindent\nline');
+  const keys = { 'ap\u200bprove': 'hidden key', 'ap\\u200bprove': 'literal escape' };
+  assert.deepEqual(JSON.parse(buildAgentSummary({ toolInput: keys }).slice('Request:\n'.length)), keys);
+});
+
 test('approval summaries expose blank filler glyphs and soft hyphens in decision words', () => {
   for (const codePoint of ['00ad', '115f', '1160', '180e', '2800', '3164', 'ffa0']) {
     const hidden = String.fromCodePoint(Number.parseInt(codePoint, 16));
@@ -1778,7 +1800,7 @@ test('summary truncation never splits astral Unicode', () => {
 
 test('approval summary truncation preserves complete graphemes and visible control escapes', () => {
   const marker = '\u2026[truncated]';
-  for (const sequence of ['e\u0301', '\u{1f469}\u200d\u{1f4bb}', '\u{1f1f8}\u{1f1ee}', '\u202e']) {
+  for (const sequence of ['e\u0301', '\u{1f469}\u200d\u{1f4bb}', '\u{1f1f8}\u{1f1ee}', '\u202e', '\u{e0100}']) {
     const tail = 'z'.repeat(100);
     const rendered = redactAndBound(sequence);
     assert.equal(redactAndBound('a'.repeat(499) + sequence + tail), 'a'.repeat(499) + marker);
@@ -1802,6 +1824,16 @@ test('approval summary truncation preserves complete graphemes and visible contr
     assert.equal(buildAgentSummary({ ...base, toolInput: { note: 'x'.repeat(finalPadding) + sequence + tail } }),
       initial.slice(0, start) + 'x'.repeat(finalPadding) + '\n' + marker);
   }
+
+  const prefix = { first: 'a'.repeat(500), second: 'b'.repeat(500) };
+  const key = '\u{e0100}';
+  const summary = buildAgentSummary({ toolInput: { ...prefix, [key]: 'safe' } });
+  const serialized = summary.slice('Request:\n'.length);
+  const keyStart = serialized.indexOf('\\udb40\\udd00');
+  assert.ok(keyStart > 0);
+  const padding = 'x'.repeat(1400 - keyStart - 8);
+  assert.equal(buildAgentSummary({ toolInput: { ...prefix, [padding + key]: 'safe' } }),
+    'Request:\n' + serialized.slice(0, keyStart) + padding + '\n' + marker);
 });
 
 test('redacts embedded private-key blocks without hiding public certificate blocks', () => {
