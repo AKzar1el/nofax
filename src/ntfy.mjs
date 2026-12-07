@@ -807,5 +807,10 @@ export async function requestChoice({ options, ...rest }) {
   }
   const normalized = normalizeOptions(options);
   if (normalized.length < 1 || normalized.length > 3) throw new Error('NOFAX_CHOICE_LIMIT');
+  // The blocking API reports an unanswered request as decision: 'timeout'.
+  // Unlike durable MCP requests, it has no separate terminal status field.
+  if (normalized.some((option) => option.value === 'timeout')) {
+    throw new Error('NOFAX_CHOICE_TIMEOUT_RESERVED');
+  }
   return requestDecision({ ...rest, kind: 'choice', options: normalized, includeRefine: false });
 }
