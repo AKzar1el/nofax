@@ -2114,6 +2114,32 @@ test('choice transport rejects emoji presentation variants with identical fallba
   assert.deepEqual(normalizeOptions(distinct), distinct);
 });
 
+test('choice transport rejects emoji joiner sequences with identical unjoined fallback labels', async () => {
+  for (const [first, second] of [
+    ['Review \u{1f469}\u200d\u{1f4bb}', 'Review \u{1f469}\u{1f4bb}'],
+    ['Pick \u{1f436}\u{1f431}', 'Pick \u{1f436}\u200d\u{1f431}'],
+    ['Review \u2764\ufe0f\u200d\u{1f525}', 'Review \u2764\u{1f525}']
+  ]) {
+    let persisted = 0;
+    let published = 0;
+    await assert.rejects(() => createRemoteRequest({
+      config,
+      title: 'Pick',
+      message: 'Choose',
+      options: [{ value: 'first', label: first }, { value: 'second', label: second }],
+      beforePublish: async () => { persisted += 1; },
+      fetchImpl: async () => { published += 1; return jsonResponse({ id: 'unexpected' }); }
+    }), /NOFAX_CHOICE_DUPLICATE/);
+    assert.equal(persisted, 0);
+    assert.equal(published, 0);
+  }
+  const distinct = [
+    { value: 'first', label: 'Review \u{1f469}\u200d\u{1f4bb}' },
+    { value: 'second', label: 'Review \u{1f469}\u200d\u{1f52c}' }
+  ];
+  assert.deepEqual(normalizeOptions(distinct), distinct);
+});
+
 test('choice transport rejects Unicode tag flags indistinguishable on tag-unaware phones', async () => {
   const flag = (...tags) => String.fromCodePoint(0x1f3f4, ...[...tags].map((tag) =>
     0xe0000 + tag.codePointAt(0)), 0xe007f);
