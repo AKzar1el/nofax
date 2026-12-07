@@ -116,6 +116,10 @@ function serverUrl(env: Env): string {
       (url.pathname && url.pathname !== "/") || url.search || url.hash) {
     throw new Error("NOFAX_NTFY_SERVER_INVALID");
   }
+  // Match the CLI's raw-origin check: URL parsing can erase non-origin syntax.
+  if (!/^https:\/\/[^/\\?#@]+\/?$/i.test(raw.trim())) {
+    throw new Error("NOFAX_NTFY_SERVER_INVALID");
+  }
   return url.origin;
 }
 
