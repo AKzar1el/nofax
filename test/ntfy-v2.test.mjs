@@ -102,6 +102,54 @@ test('createRemoteRequest pins the transport across asynchronous persistence', a
   assert.equal(published.payload.actions[0].url, `${config.server}/${remote.responseTopic}`);
 });
 
+test('createRemoteRequest gives persistence a read-only snapshot of the published authority', async () => {
+  let prepared;
+  let published;
+  const remote = await createRemoteRequest({
+    config,
+    title: 'Deploy?',
+    message: 'Release ready',
+    options: ['allow', 'deny'],
+    beforePublish: async (value) => {
+      prepared = value;
+      await Promise.resolve();
+      assert.equal(Reflect.set(value, 'requestId', 'different-request'), false);
+      assert.equal(Reflect.set(value, 'responseTopic', 'different-topic'), false);
+      assert.equal(Reflect.set(value, 'allowed', ['refine']), false);
+      assert.equal(Reflect.set(value.allowed, 0, 'refine'), false);
+      assert.throws(() => value.allowed.push('refine'), TypeError);
+    },
+    fetchImpl: async (_url, init) => {
+      published = JSON.parse(init.body);
+      return { ok: true, status: 200 };
+    }
+  });
+  assert.deepEqual(remote, prepared);
+  assert.deepEqual(remote.allowed, ['allow', 'deny']);
+  for (const [index, action] of published.actions.entries()) {
+    assert.equal(action.url, `${config.server}/${remote.responseTopic}`);
+    assert.deepEqual(JSON.parse(action.body), {
+      v: 1, requestId: remote.requestId, decision: remote.allowed[index]
+    });
+  }
+  // The returned handle remains independently mutable for direct callers.
+  remote.allowed.push('refine');
+  assert.deepEqual(prepared.allowed, ['allow', 'deny']);
+});
+
+test('createRemoteRequest fails before publication when persistence attempts to rewrite authority', async () => {
+  let publications = 0;
+  await assert.rejects(() => createRemoteRequest({
+    config,
+    title: 'Deploy?',
+    message: 'Release ready',
+    options: ['allow', 'deny'],
+    beforePublish: async (value) => { value.allowed[0] = 'refine'; },
+    fetchImpl: async () => { publications += 1; return { ok: true, status: 200 }; }
+  }), TypeError);
+  assert.equal(publications, 0);
+});
+
 test('standalone approval keeps polling and confirmation on the original transport', async () => {
   const mutable = { ...config };
   const calls = [];
