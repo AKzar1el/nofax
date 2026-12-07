@@ -83,14 +83,14 @@ function visibleNotificationCharacter(character, characters, index) {
 
 function visibleActionCharacter(character, characters, index) {
   if (character === '\n') return '\\u000a';
-  // Phones may not render standardized variation sequences distinctly.
-  if (/[\ufe00-\ufe0d]/u.test(character)) {
-    return `\\u${character.codePointAt(0).toString(16).padStart(4, '0')}`;
-  }
-  // Expose invisible supplementary variation selectors in approval words too.
-  if (character === '\u{e0001}' ||
-      /[\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/u.test(character)) {
-    return `\\u{${character.codePointAt(0).toString(16)}}`;
+  // Default-ignorable characters may disappear on phone fonts. Preserve only
+  // the existing contextual emoji presentation/joiner exceptions below.
+  if (/\p{Default_Ignorable_Code_Point}/u.test(character) &&
+      !/[\u200d\ufe0e\ufe0f]/u.test(character)) {
+    const point = character.codePointAt(0);
+    return point <= 0xffff
+      ? `\\u${point.toString(16).padStart(4, '0')}`
+      : `\\u{${point.toString(16)}}`;
   }
   // Unusual Unicode spaces can make distinct phone choices look identical.
   // Keep ordinary ASCII word spacing; only expose the ambiguous variants.
@@ -159,7 +159,7 @@ function boundChoiceLabel(value) {
       break;
     }
     // Escaped blank fillers are diagnostic captions, not meaningful choices.
-    const hasContent = /[\p{L}\p{N}\p{P}\p{S}]/u.test(segment.replace(/[\u115f\u1160\u2800\u3164\uffa0]/gu, ''));
+    const hasContent = /[\p{L}\p{N}\p{P}\p{S}]/u.test(segment.replace(/[\p{Default_Ignorable_Code_Point}\u2800]/gu, ''));
     segments.push({ text: visible, fallback: tagCode === null ? visible : '\u{1f3f4}', hasContent });
     renderedLength += visible.length;
     if (hasContent) visibleContent += 1;

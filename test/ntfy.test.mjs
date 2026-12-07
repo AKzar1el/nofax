@@ -1795,6 +1795,36 @@ test('choice transport keeps visible filler escapes alongside meaningful content
   }
 });
 
+test('choice labels expose otherwise invisible Unicode code points without changing decision authority', async () => {
+  for (const point of [0x17b4, 0x17b5, 0x180b, 0x180c, 0x180d, 0x180f, 0xfff0, 0xe0002]) {
+    const invisible = String.fromCodePoint(point);
+    const value = 'Approve' + invisible;
+    const escaped = point <= 0xffff
+      ? '\\u' + point.toString(16).padStart(4, '0')
+      : '\\u{' + point.toString(16) + '}';
+    let payload;
+    const remote = await createRemoteRequest({
+      config,
+      title: 'Pick',
+      message: 'Choose',
+      options: ['Approve', value],
+      fetchImpl: async (_url, init) => {
+        payload = JSON.parse(init.body);
+        return jsonResponse({ id: 'synthetic' });
+      }
+    });
+    assert.equal(payload.actions[0].label, 'Approve');
+    assert.equal(payload.actions[1].label, 'Approve' + escaped);
+    assert.deepEqual(remote.allowed, ['Approve', value]);
+    assert.equal(JSON.parse(payload.actions[1].body).decision, value);
+    assert.throws(() => normalizeOptions([invisible]), /NOFAX_CHOICE_INVALID/);
+    assert.throws(() => normalizeOptions([
+      { value: 'one', label: value },
+      { value: 'two', label: 'Approve' + escaped }
+    ]), /NOFAX_CHOICE_DUPLICATE/);
+  }
+});
+
 test('choice labels may consist entirely of a visible joined emoji', async () => {
   let payload;
   await createRemoteRequest({
