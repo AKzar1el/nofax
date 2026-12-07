@@ -823,6 +823,53 @@ test('hook timeout writes no stdout so native approval can continue', async () =
   assert.match(stderr.read(), /native approval/i);
 });
 
+test('ambiguous hook envelope keys fall back before configuration or remote effects', async () => {
+  for (const adapter of ['claude', 'codex', 'gemini']) {
+    const event = adapter === 'gemini' ? 'BeforeTool' : 'PermissionRequest';
+    const base = `{"hook_event_name":"${event}","tool_name":"Bash","tool_input":{"command":"npm test"}`;
+    const cases = [
+      `${base},"tool_name":"Read"}`,
+      `${base},"tool_input":{"command":"echo other"}}`,
+      `${base},"hook_\\u0065vent_name":"${event}"}`,
+      `${base},"tool_\\u006eame":"Bash"}`
+    ];
+    if (adapter === 'gemini') {
+      cases.push('{"hook_event_name":"Notification","notification_type":"status","message":"first","message":"second"}');
+    }
+    for (const input of cases) {
+      const stdout = capture();
+      const stderr = capture();
+      let effects = 0;
+      const code = await runCli(['hook', adapter], {
+        stdinText: input, stdout, stderr,
+        loadConfigImpl: async () => { effects += 1; return {}; },
+        requestApprovalImpl: async () => { effects += 1; return { decision: 'allow' }; },
+        sendNotificationImpl: async () => { effects += 1; }
+      });
+      assert.equal(code, 0, adapter);
+      assert.equal(effects, 0, `${adapter} must not load config or contact a phone for ambiguous input`);
+      assert.match(stderr.read(), /NOFAX_HOOK_INVALID_JSON/);
+      assert.equal(stdout.read(), adapter === 'gemini' ? '{"decision":"ask"}\n' : '');
+    }
+  }
+});
+
+test('hook envelope permits unique escaped keys and repeated names in separate nested objects', async () => {
+  const stdout = capture();
+  const stderr = capture();
+  let approvals = 0;
+  const code = await runCli(['hook', 'codex'], {
+    stdinText: '{"hook_\\u0065vent_name":"PermissionRequest","tool_name":"Bash","tool_input":{"first":{"command":"one"},"second":{"command":"two"}}}',
+    stdout, stderr,
+    loadConfigImpl: async () => ({}),
+    requestApprovalImpl: async () => { approvals += 1; return { decision: 'deny' }; }
+  });
+  assert.equal(code, 0);
+  assert.equal(approvals, 1);
+  assert.equal(JSON.parse(stdout.read()).hookSpecificOutput.decision.behavior, 'deny');
+  assert.equal(stderr.read(), '');
+});
+
 test('oversized hook JSON is rejected before configuration or remote approval for every adapter', async () => {
   const oversizedCommand = 'x'.repeat(1024 * 1024);
   for (const adapter of ['claude', 'codex', 'gemini']) {
