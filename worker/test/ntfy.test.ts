@@ -566,7 +566,16 @@ describe("remote ntfy publisher", () => {
       "https://ntfy.example/private/path",
       "https://ntfy.example/?access=private",
       "https://ntfy.example/#fragment",
-      "ftp://ntfy.example"
+      "ftp://ntfy.example",
+      "https:ntfy.example",
+      "https:///ntfy.example",
+      "https://@ntfy.example",
+      "https://ntfy.example/?",
+      "https://ntfy.example/#",
+      "https://ntfy.example/.",
+      "https://ntfy.example/private/..",
+      "https://ntfy.example/%2e",
+      "https://ntfy.example\\"
     ];
     for (const server of servers) {
       await expect(publishNotification({

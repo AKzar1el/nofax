@@ -70,6 +70,11 @@ export function normalizeServer(input) {
   if (url.protocol !== 'https:' && url.protocol !== 'http:') throw new Error('NOFAX_SERVER_PROTOCOL');
   if (url.username || url.password) throw new Error('NOFAX_SERVER_CREDENTIALS');
   if ((url.pathname && url.pathname !== '/') || url.search || url.hash) throw new Error('NOFAX_SERVER_PATH');
+  // URL normalizes missing slashes, empty credentials/query/fragment markers,
+  // backslashes and dot segments. Require an explicit origin in the raw input.
+  if (!/^https?:\/\/[^/\\?#@]+\/?$/i.test(input.trim())) {
+    throw new Error('NOFAX_SERVER_INVALID');
+  }
   if (url.protocol === 'http:' &&
       url.hostname !== 'localhost' &&
       url.hostname !== '[::1]' &&

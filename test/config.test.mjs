@@ -321,6 +321,18 @@ test('normalizes server and rejects credentials/query fragments', () => {
   assert.throws(() => normalizeServer('https://ntfy.sh/?x=1'), /NOFAX_SERVER_PATH/);
 });
 
+test('rejects raw server URLs that normalize into an apparently valid origin', () => {
+  for (const server of [
+    'https:ntfy.sh', 'https:///ntfy.sh', 'https://@ntfy.sh',
+    'https://ntfy.sh/?', 'https://ntfy.sh/#', 'https://ntfy.sh/.',
+    'https://ntfy.sh/private/..', 'https://ntfy.sh/%2e', 'https://ntfy.sh\\'
+  ]) {
+    assert.throws(() => normalizeServer(server), /NOFAX_SERVER_INVALID/, server);
+  }
+  assert.equal(normalizeServer(' HTTPS://NTFY.SH:443/ '), 'https://ntfy.sh');
+  assert.equal(normalizeServer('https://[::1]:8443/'), 'https://[::1]:8443');
+});
+
 test('rejects embedded control characters before parsing a notification server URL', () => {
   // WHATWG URL parsing strips these characters, potentially changing the host
   // that receives private notification topics and approval callback URLs.
