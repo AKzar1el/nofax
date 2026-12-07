@@ -823,7 +823,7 @@ test('hook timeout writes no stdout so native approval can continue', async () =
   assert.match(stderr.read(), /native approval/i);
 });
 
-test('ambiguous hook envelope keys fall back before configuration or remote effects', async () => {
+test('ambiguous hook JSON keys fall back before configuration or remote effects', async () => {
   for (const adapter of ['claude', 'codex', 'gemini']) {
     const event = adapter === 'gemini' ? 'BeforeTool' : 'PermissionRequest';
     const base = `{"hook_event_name":"${event}","tool_name":"Bash","tool_input":{"command":"npm test"}`;
@@ -831,10 +831,13 @@ test('ambiguous hook envelope keys fall back before configuration or remote effe
       `${base},"tool_name":"Read"}`,
       `${base},"tool_input":{"command":"echo other"}}`,
       `${base},"hook_\\u0065vent_name":"${event}"}`,
-      `${base},"tool_\\u006eame":"Bash"}`
+      `${base},"tool_\\u006eame":"Bash"}`,
+      `{"hook_event_name":"${event}","tool_name":"Bash","tool_input":{"command":"first","command":"second"}}`,
+      `{"hook_event_name":"${event}","tool_name":"Bash","tool_input":{"arguments":[{"command":"first","\\u0063ommand":"second"}]}}`
     ];
     if (adapter === 'gemini') {
       cases.push('{"hook_event_name":"Notification","notification_type":"status","message":"first","message":"second"}');
+      cases.push('{"hook_event_name":"Notification","notification_type":"status","details":{"message":"first","message":"second"}}');
     }
     for (const input of cases) {
       const stdout = capture();
@@ -854,12 +857,12 @@ test('ambiguous hook envelope keys fall back before configuration or remote effe
   }
 });
 
-test('hook envelope permits unique escaped keys and repeated names in separate nested objects', async () => {
+test('hook JSON permits unique escaped keys and repeated names in separate nested objects', async () => {
   const stdout = capture();
   const stderr = capture();
   let approvals = 0;
   const code = await runCli(['hook', 'codex'], {
-    stdinText: '{"hook_\\u0065vent_name":"PermissionRequest","tool_name":"Bash","tool_input":{"first":{"command":"one"},"second":{"command":"two"}}}',
+    stdinText: '{"hook_\\u0065vent_name":"PermissionRequest","tool_name":"Bash","tool_input":{"first":{"command":"one"},"second":[{"\\u0063ommand":"two"},{"command":"three"}]}}',
     stdout, stderr,
     loadConfigImpl: async () => ({}),
     requestApprovalImpl: async () => { approvals += 1; return { decision: 'deny' }; }
