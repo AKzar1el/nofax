@@ -666,6 +666,42 @@ test('CLI diagnostics render supplementary tags and variation selectors visibly'
   );
 });
 
+test('CLI and hook diagnostics expose remaining default-ignorable and annotation controls', async () => {
+  const controls = [
+    '\u180b', '\u180c', '\u180d', '\u180f', '\ufff0', '\ufff8',
+    '\ufff9', '\ufffa', '\ufffb', '\u{e0080}', '\u{e01f0}', '\u{e0fff}'
+  ];
+  const ordinary = 'status: \u010d \u65e5 \u{1f600}';
+  const diagnostic = controls.map((control) => 'A' + control + 'llow').join(' ') + ' ' + ordinary;
+  const expected = 'nofax: ' + controls.map((control) => {
+    const point = control.codePointAt(0);
+    const escape = point <= 0xffff
+      ? '\\u' + point.toString(16).padStart(4, '0')
+      : '\\u{' + point.toString(16) + '}';
+    return 'A' + escape + 'llow';
+  }).join(' ') + ' ' + ordinary + '\n';
+  for (const hook of [false, true]) {
+    const stdout = capture();
+    const stderr = capture();
+    const code = await runCli(hook ? ['hook', 'claude'] : ['notify', 'Synthetic'], {
+      stdout,
+      stderr,
+      loadConfigImpl: async () => ({}),
+      ...(hook ? {
+        stdinText: JSON.stringify({ hook_event_name: 'PermissionRequest', tool_name: 'Bash', tool_input: {} }),
+        requestApprovalImpl: async () => { throw new Error(diagnostic); }
+      } : {
+        sendNotificationImpl: async () => { throw new Error(diagnostic); }
+      })
+    });
+    assert.equal(code, hook ? 0 : 1);
+    assert.equal(stdout.read(), '');
+    assert.equal(stderr.read().split('\n')[0] + '\n', expected);
+    if (hook) assert.match(stderr.read(), /native approval/i);
+    for (const control of controls) assert.ok(!stderr.read().includes(control));
+  }
+});
+
 test('Claude hook errors render supplementary controls but retain native approval', async () => {
   const stdout = capture();
   const stderr = capture();
