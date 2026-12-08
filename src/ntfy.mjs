@@ -390,6 +390,16 @@ export async function sendNotification({ config, title, message, actions, priori
       ? 'NOFAX_NTFY_PUBLISH_TIMEOUT' : 'NOFAX_NTFY_PUBLISH_NETWORK', 'ambiguous');
   }
   releaseResponseBody(response);
+  // Stream cancellation can synchronously run provider code after the timer
+  // and caller listener have been removed. Recheck both before reporting delivery.
+  if (signal?.aborted) {
+    controller?.abort();
+    throw publishError('NOFAX_NTFY_PUBLISH_NETWORK', 'ambiguous');
+  }
+  if (deadline !== null && performance.now() >= deadline) {
+    controller.abort();
+    throw publishError('NOFAX_NTFY_PUBLISH_TIMEOUT', 'ambiguous');
+  }
   if (!response?.ok) {
     const status = response?.status ?? 'NETWORK';
     const deliveryState = NOT_APPLIED_PUBLISH_STATUSES.has(status) ? 'not_applied' : 'ambiguous';
