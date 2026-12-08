@@ -635,7 +635,17 @@ export async function pollRemoteResponse({ config, responseTopic, requestId, all
       releaseResponseBody(response);
       return null;
     }
-    await ensureOk(response, 'NOFAX_NTFY_POLL');
+    try {
+      await ensureOk(response, 'NOFAX_NTFY_POLL');
+    } catch (error) {
+      // Disposing a rejected response can cross the deadline before the timer
+      // fires. Preserve timely HTTP errors, but treat overdue polls as unanswered.
+      if (expired()) {
+        controller.abort();
+        return null;
+      }
+      throw error;
+    }
 
     let text;
     try {
