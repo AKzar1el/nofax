@@ -1470,6 +1470,37 @@ test('pollRemoteResponse treats overdue fetch and body rejections as unanswered'
   }), /NOFAX_NTFY_POLL_NETWORK/);
 });
 
+test('pollRemoteResponse treats a status rejection completed at its deadline as unanswered', async (t) => {
+  let now = 0;
+  t.mock.method(performance, 'now', () => now);
+  const options = {
+    config, responseTopic: 'nofax_r_synthetic_private_response_capability',
+    requestId: 'synthetic-request-id', allowed: ['allow', 'deny'], kind: 'approval',
+    timeoutMs: 1000
+  };
+  for (const overdue of [false, true]) {
+    now = 0;
+    let signal;
+    let cancelled = 0;
+    const poll = pollRemoteResponse({
+      ...options,
+      fetchImpl: async (_url, init) => {
+        signal = init.signal;
+        return new Response(new ReadableStream({
+          cancel() {
+            cancelled += 1;
+            if (overdue) now = 1000;
+          }
+        }), { status: 503 });
+      }
+    });
+    if (overdue) assert.equal(await poll, null);
+    else await assert.rejects(poll, /^Error: NOFAX_NTFY_POLL_503$/);
+    assert.equal(cancelled, 1);
+    assert.equal(signal.aborted, overdue);
+  }
+});
+
 test('pollRemoteResponse cancels a locked response body when reading times out', async () => {
   let cancelled = 0;
   const response = new Response(new ReadableStream({
