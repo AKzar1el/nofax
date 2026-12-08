@@ -1056,6 +1056,40 @@ test('sendNotification does not let response cleanup failure mask the publish re
   }
 });
 
+test('notification POSTs classify overdue response cleanup as ambiguous timeouts', async () => {
+  const stall = () => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
+  for (const status of [200, 429, 503]) {
+    let signal;
+    let cancelled = 0;
+    await assert.rejects(sendNotification({
+      config, title: 'Synthetic', message: 'Synthetic', timeoutMs: 50,
+      fetchImpl: async (_url, init) => {
+        signal = init.signal;
+        return new Response(new ReadableStream({
+          cancel() { cancelled += 1; stall(); }
+        }), { status });
+      }
+    }), (error) => error?.message === 'NOFAX_NTFY_PUBLISH_TIMEOUT' &&
+      error.deliveryState === 'ambiguous');
+    assert.equal(cancelled, 1);
+    assert.equal(signal.aborted, true);
+  }
+});
+
+test('notification POSTs respect caller cancellation during response cleanup', async () => {
+  const caller = new AbortController();
+  let signal;
+  await assert.rejects(sendNotification({
+    config, title: 'Synthetic', message: 'Synthetic', timeoutMs: 1000, signal: caller.signal,
+    fetchImpl: async (_url, init) => {
+      signal = init.signal;
+      return new Response(new ReadableStream({ cancel() { caller.abort(); } }));
+    }
+  }), (error) => error?.message === 'NOFAX_NTFY_PUBLISH_NETWORK' &&
+    error.deliveryState === 'ambiguous');
+  assert.equal(signal.aborted, true);
+});
+
 test('createRemoteRequest rejects invalid input before persisting or publishing', async () => {
   const invalidCases = [
     { title: '   ', message: 'Choose an action', publishTimeoutMs: 1000, error: /NOFAX_TITLE_REQUIRED/ },
