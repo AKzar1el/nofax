@@ -263,19 +263,19 @@ function validateTimeoutMs(value, errorCode) {
 
 // The optional ntfy publishing token is process-local, not stored in config.json.
 // Never attach it to approval action URLs or response-topic polling requests.
-function publishAuthorization(config, token) {
+function publishAuthorization(server, token) {
   if (token === undefined) return null;
   if (typeof token !== 'string' || token.length < 8 || token.length > 1024 ||
       !/^[A-Za-z0-9_./+~=-]+$/.test(token)) {
     throw new Error('NOFAX_NTFY_AUTH_TOKEN_INVALID');
   }
-  let server;
+  let url;
   try {
-    server = new URL(config.server);
+    url = new URL(server);
   } catch {
     throw new Error('NOFAX_NTFY_AUTH_SERVER_INVALID');
   }
-  if (server.protocol !== 'https:' || server.username || server.password) {
+  if (url.protocol !== 'https:' || url.username || url.password) {
     throw new Error('NOFAX_NTFY_AUTH_REQUIRES_HTTPS');
   }
   return `Bearer ${token}`;
@@ -293,7 +293,8 @@ function releaseResponseBody(response) {
 export async function sendNotification({ config, title, message, actions, priority = 4, tags = ['bell'], signal, fetchImpl = fetch, timeoutMs, authToken = process.env.NOFAX_NTFY_TOKEN }) {
   const server = normalizeServer(config.server);
   const topic = validateTopic(config.topic);
-  const authorization = publishAuthorization(config, authToken);
+  // Authorize the same normalized destination used by fetch, not a second read of config.
+  const authorization = publishAuthorization(server, authToken);
   const payload = {
     topic,
     title: boundText(visibleNotificationTitle(title), MAX_TITLE, 'TITLE'),
@@ -490,7 +491,7 @@ export async function createRemoteRequest({
   boundMessageText(message);
   validateTimeoutMs(publishTimeoutMs, 'NOFAX_PUBLISH_TIMEOUT_INVALID');
   // Reject invalid/cleartext credential use before persisting a pending approval.
-  publishAuthorization(transportConfig, authToken);
+  publishAuthorization(server, authToken);
   // Persistence must see the exact authority encoded in the phone actions.
   // Keep the callback snapshot immutable without changing the returned handle.
   await beforePublish(Object.freeze({ ...remote, allowed: Object.freeze([...allowed]) }));
