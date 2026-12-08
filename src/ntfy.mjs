@@ -360,6 +360,12 @@ export async function sendNotification({ config, title, message, actions, priori
     response = inFlight.length === 1 ? await request : await Promise.race(inFlight);
   } catch (error) {
     if (cancelledBeforeFetch) throw error;
+    // A rejection can also beat an overdue timer. Preserve timeout semantics
+    // without treating the attempted POST as definitively not applied.
+    if (!signal?.aborted && deadline !== null && performance.now() >= deadline) {
+      controller.abort();
+      throw publishError('NOFAX_NTFY_PUBLISH_TIMEOUT', 'ambiguous');
+    }
     // Even anonymous transport errors may echo the topic, message or callback
     // URL. These are approval capabilities, so never forward provider prose.
     throw publishError('NOFAX_NTFY_PUBLISH_NETWORK', 'ambiguous');
@@ -609,6 +615,10 @@ export async function pollRemoteResponse({ config, responseTopic, requestId, all
       response = timeout === null ? await request : await Promise.race([request, timeout]);
     } catch {
       if (controller?.signal.aborted) return null;
+      if (expired()) {
+        controller.abort();
+        return null;
+      }
       // Transport errors can include the request URL, including the private
       // response topic that grants access to a human decision. Do not expose it
       // through MCP error text, CLI diagnostics, or logs.
@@ -632,6 +642,10 @@ export async function pollRemoteResponse({ config, responseTopic, requestId, all
       text = timeout === null ? await body : await Promise.race([body, timeout]);
     } catch {
       if (controller?.signal.aborted) return null;
+      if (expired()) {
+        controller.abort();
+        return null;
+      }
       // A stream-reader failure may also include the private polling URL.
       throw new Error('NOFAX_NTFY_POLL_NETWORK');
     }
