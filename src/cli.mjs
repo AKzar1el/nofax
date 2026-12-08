@@ -22,7 +22,7 @@ const DOCTOR_EXPLICIT_SERVER_ERRORS = new Set([
 const DOCTOR_CONFIG_ERRORS = new Set([
   ...DOCTOR_EXPLICIT_SERVER_ERRORS, 'NOFAX_TOPIC_INVALID', 'NOFAX_TIMEOUT_INVALID', 'NOFAX_HOME_EMPTY'
 ]);
-const DIAGNOSTIC_CONTROLS = /[\x00-\x1f\x7f-\x9f\u00ad\u034f\u061c\u115f-\u1160\u180e\u200b-\u200f\u2028-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\u{e0000}-\u{e007f}\u{e0100}-\u{e01ef}]/u;
+const DIAGNOSTIC_CONTROLS = /[\p{Default_Ignorable_Code_Point}\x00-\x1f\x7f-\x9f\u2028\u2029\u2800\ufff9-\ufffb]/u;
 
 function safeDiagnostic(error) {
   // Untrusted transport errors may contain line controls or invisible marks
