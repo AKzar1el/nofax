@@ -582,6 +582,33 @@ test('ntfy bearer authentication fails closed before publishing or persisting pe
   }
 });
 
+test('ntfy bearer authentication is bound to the exact validated publish destination', async () => {
+  const authToken = 'tk_synthetic_destination_only';
+  for (const [first, second] of [
+    ['http://localhost:3456', 'https://ntfy.sh'],
+    ['https://ntfy.sh', 'http://localhost:3456']
+  ]) {
+    let reads = 0;
+    const calls = [];
+    const publication = sendNotification({
+      config: { ...config, get server() { return ++reads === 1 ? first : second; } },
+      title: 'Synthetic notice', message: 'Synthetic message', authToken,
+      fetchImpl: async (url, init) => {
+        calls.push({ url, authorization: init.headers.authorization });
+        return jsonResponse({ id: 'synthetic' });
+      }
+    });
+    if (first.startsWith('http:')) {
+      await assert.rejects(publication, /NOFAX_NTFY_AUTH_REQUIRES_HTTPS/);
+      assert.deepEqual(calls, []);
+    } else {
+      await publication;
+      assert.deepEqual(calls, [{ url: `${first}/`, authorization: `Bearer ${authToken}` }]);
+    }
+    assert.equal(reads, 1, 'authorization must not re-read mutable destination configuration');
+  }
+});
+
 test('ntfy authenticated network errors never expose bearer credential', async () => {
   const token = 'tk_synthetic_never_print_this_123456';
   await assert.rejects(
