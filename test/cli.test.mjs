@@ -987,6 +987,49 @@ test('direct hook stdinText rejects lone UTF-16 surrogates before approval', asy
   }
 });
 
+test('direct byte hook input rejects invalid UTF-8 and duplicate JSON keys before remote effects', async () => {
+  for (const adapter of ['claude', 'codex', 'gemini']) {
+    const event = adapter === 'gemini' ? 'BeforeTool' : 'PermissionRequest';
+    const valid = Buffer.from(JSON.stringify({
+      hook_event_name: event, tool_name: 'Bash', tool_input: { command: 'echo X' }
+    }));
+    const malformed = Buffer.from(valid);
+    malformed[malformed.indexOf('X')] = 0xff;
+    const duplicate = Buffer.from(`{"hook_event_name":"${event}","tool_name":"Bash","tool_input":{"command":"one","\\u0063ommand":"two"}}`);
+    for (const [input, diagnostic] of [
+      [malformed, /NOFAX_HOOK_INVALID_UTF8/],
+      [duplicate, /NOFAX_HOOK_INVALID_JSON/],
+      [Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), valid]), /NOFAX_HOOK_INVALID_JSON/]
+    ]) {
+      const stdout = capture();
+      const stderr = capture();
+      let effects = 0;
+      const code = await runCli(['hook', adapter], {
+        stdinText: input, stdout, stderr,
+        loadConfigImpl: async () => { effects += 1; return {}; },
+        requestApprovalImpl: async () => { effects += 1; return { decision: 'allow' }; }
+      });
+      assert.equal(code, 0, adapter);
+      assert.equal(effects, 0, `${adapter} must not approve malformed byte input`);
+      assert.match(stderr.read(), diagnostic);
+      assert.equal(stdout.read(), adapter === 'gemini' ? '{"decision":"ask"}\n' : '');
+    }
+    const stdout = capture();
+    const stderr = capture();
+    let approvals = 0;
+    const code = await runCli(['hook', adapter], {
+      stdinText: valid, stdout, stderr,
+      loadConfigImpl: async () => ({}),
+      requestApprovalImpl: async () => { approvals += 1; return { decision: 'deny' }; }
+    });
+    assert.equal(code, 0, adapter);
+    assert.equal(approvals, 1);
+    assert.equal(stderr.read(), '');
+    const output = JSON.parse(stdout.read());
+    assert.equal(adapter === 'gemini' ? output.decision : output.hookSpecificOutput.decision.behavior, 'deny');
+  }
+});
+
 test('JSON-escaped lone surrogates in hook keys or values fall back before remote effects', async () => {
   for (const adapter of ['claude', 'codex', 'gemini']) {
     const event = adapter === 'gemini' ? 'BeforeTool' : 'PermissionRequest';

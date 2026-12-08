@@ -96,6 +96,17 @@ function rejectUnexpectedArgs(positionals) {
   if (positionals.length > 0) throw new Error('NOFAX_UNEXPECTED_ARGUMENT');
 }
 
+function decodeHookBytes(bytes) {
+  try {
+    // Replacement characters would make the command shown for human approval
+    // differ from the bytes supplied by the hook. Reject malformed input.
+    // Preserve the previous BOM behavior: JSON.parse must reject a leading BOM.
+    return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
+  } catch {
+    throw new Error('NOFAX_HOOK_INVALID_UTF8');
+  }
+}
+
 async function readStdin(stdinText, stdinStream = process.stdin) {
   if (stdinText !== undefined) {
     if (Buffer.byteLength(stdinText, 'utf8') > MAX_HOOK_STDIN_BYTES) {
@@ -103,10 +114,13 @@ async function readStdin(stdinText, stdinStream = process.stdin) {
     }
     // Match stream validation: malformed JavaScript text must never be
     // normalized before a human sees the command requiring approval.
-    if (typeof stdinText === 'string' && !stdinText.isWellFormed()) {
-      throw new Error('NOFAX_HOOK_INVALID_UTF8');
+    if (typeof stdinText === 'string') {
+      if (!stdinText.isWellFormed()) throw new Error('NOFAX_HOOK_INVALID_UTF8');
+      return stdinText;
     }
-    return stdinText;
+    // JSON.parse coerces Buffers to strings, but the duplicate-key scanner
+    // requires actual text. Decode direct bytes just as strictly as streams.
+    return decodeHookBytes(stdinText);
   }
 
   const chunks = [];
@@ -138,15 +152,7 @@ async function readStdin(stdinText, stdinStream = process.stdin) {
     }
   }
   if (pendingHighSurrogate) throw new Error('NOFAX_HOOK_INVALID_UTF8');
-  try {
-    // Replacement characters would make the command shown for human approval
-    // differ from the bytes supplied by the hook. Reject malformed input.
-    // Preserve the previous BOM behavior: JSON.parse must reject a leading BOM.
-    return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
-      .decode(Buffer.concat(chunks, totalBytes));
-  } catch {
-    throw new Error('NOFAX_HOOK_INVALID_UTF8');
-  }
+  return decodeHookBytes(Buffer.concat(chunks, totalBytes));
 }
 
 function writeJson(stream, value) {
