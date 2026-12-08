@@ -303,8 +303,8 @@ export async function sendNotification({ config, title, message, actions, priori
   };
   if (actions?.length) payload.actions = actions;
 
-  // Approval and confirmation callers manage their own deadline when they pass
-  // only a signal. An explicit timeout must still bound a direct caller's POST.
+  // A signal-only caller manages its own deadline. An explicit timeout must
+  // still bound the POST independently of caller cancellation.
   const ownsTimeout = signal == null || timeoutMs !== undefined;
   const deadlineMs = timeoutMs === undefined ? DEFAULT_PUBLISH_TIMEOUT_MS : timeoutMs;
   if (ownsTimeout) validateTimeoutMs(deadlineMs, 'NOFAX_PUBLISH_TIMEOUT_INVALID');
@@ -313,14 +313,13 @@ export async function sendNotification({ config, title, message, actions, priori
     throw publishError('NOFAX_NTFY_PUBLISH_NETWORK', 'not_applied');
   }
   const controller = ownsTimeout ? new AbortController() : null;
+  const deadline = controller === null ? null : performance.now() + deadlineMs;
   let timeoutId;
-  let resolveDeadline;
   let resolveCallerCancellation;
   const callerCancellation = signal == null ? null : new Promise((resolve) => {
     resolveCallerCancellation = resolve;
   });
   const timeout = controller === null ? null : new Promise((resolve) => {
-    resolveDeadline = resolve;
     timeoutId = setTimeout(() => {
       resolve(PUBLISH_TIMEOUT);
       controller.abort();
@@ -368,14 +367,19 @@ export async function sendNotification({ config, title, message, actions, priori
     if (timeoutId !== undefined) clearTimeout(timeoutId);
     if (forwardAbort !== null) signal.removeEventListener('abort', forwardAbort);
   }
-  if (response === PUBLISH_TIMEOUT || response === PUBLISH_CANCELLED || signal?.aborted) {
+  // Promise continuations can beat overdue timers after event-loop contention.
+  // A late POST may have reached ntfy, but cannot be reported as timely delivery.
+  const timedOut = response === PUBLISH_TIMEOUT ||
+    (response !== PUBLISH_CANCELLED && !signal?.aborted && deadline !== null && performance.now() >= deadline);
+  if (timedOut || response === PUBLISH_CANCELLED || signal?.aborted) {
+    if (timedOut) controller?.abort();
     // Some fetch implementations ignore abort and return a body after cancellation or timeout.
     if (response === PUBLISH_TIMEOUT || response === PUBLISH_CANCELLED) {
       void Promise.resolve(request).then(releaseResponseBody, () => {});
     } else {
       releaseResponseBody(response);
     }
-    throw publishError(response === PUBLISH_TIMEOUT
+    throw publishError(timedOut
       ? 'NOFAX_NTFY_PUBLISH_TIMEOUT' : 'NOFAX_NTFY_PUBLISH_NETWORK', 'ambiguous');
   }
   releaseResponseBody(response);
@@ -484,24 +488,9 @@ export async function createRemoteRequest({
   // Persistence must see the exact authority encoded in the phone actions.
   // Keep the callback snapshot immutable without changing the returned handle.
   await beforePublish(Object.freeze({ ...remote, allowed: Object.freeze([...allowed]) }));
-  const controller = new AbortController();
-  let timeoutId;
-  const timeout = new Promise((resolve) => {
-    timeoutId = setTimeout(() => {
-      resolve(PUBLISH_TIMEOUT);
-      controller.abort();
-    }, publishTimeoutMs);
-  });
-  try {
-    const delivered = await Promise.race([
-      sendNotification({ config: transportConfig, title, message, actions, signal: controller.signal, fetchImpl, authToken }),
-      timeout
-    ]);
-    // A timed-out POST may have reached ntfy. Never discard persisted pending state.
-    if (delivered === PUBLISH_TIMEOUT) throw publishError('NOFAX_NTFY_PUBLISH_TIMEOUT', 'ambiguous');
-  } finally {
-    clearTimeout(timeoutId);
-  }
+  // The shared transport owns the monotonic deadline and preserves ambiguous
+  // delivery classification so the persisted pending request remains recoverable.
+  await sendNotification({ config: transportConfig, title, message, actions, timeoutMs: publishTimeoutMs, fetchImpl, authToken });
   return remote;
 }
 
@@ -682,30 +671,17 @@ export async function sendResponseConfirmation({ config, response, kind = 'appro
     tag = 'no_entry';
   } else confirmationTitle = 'Refinement received';
 
-  const controller = new AbortController();
-  let timeoutId;
-  const timeout = new Promise((resolve) => {
-    timeoutId = setTimeout(() => {
-      controller.abort();
-      resolve(false);
-    }, timeoutMs);
-  });
-  const delivery = sendNotification({
-      config,
-      title: `${confirmationTitle} - ${title}`,
-        message: kind !== 'choice' && decision === 'refine'
-            ? 'Your refinement was sent back to the agent.'
-            : `Nofax recorded: ${decision}`,
-      priority: 2,
-      tags: [tag],
-      signal: controller.signal,
-      fetchImpl
-    }).then(() => true, () => false);
-  try {
-    return await Promise.race([delivery, timeout]);
-  } finally {
-    clearTimeout(timeoutId);
-  }
+  return sendNotification({
+    config,
+    title: `${confirmationTitle} - ${title}`,
+    message: kind !== 'choice' && decision === 'refine'
+      ? 'Your refinement was sent back to the agent.'
+      : `Nofax recorded: ${decision}`,
+    priority: 2,
+    tags: [tag],
+    timeoutMs,
+    fetchImpl
+  }).then(() => true, () => false);
 }
 
 export async function waitRemoteResponse({
