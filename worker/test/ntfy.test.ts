@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { publishNotification } from "../src/ntfy";
 import type { Env } from "../src/env";
 
@@ -74,6 +74,62 @@ describe("remote ntfy publisher", () => {
       fetchImpl: (async () => response) as typeof fetch
     });
     expect(canceled).toBe(true);
+  });
+
+  it("rejects overdue transport outcomes even before the timeout callback runs", async () => {
+    let now = 0;
+    const clock = vi.spyOn(performance, "now").mockImplementation(() => now);
+    try {
+      for (const outcome of [200, 503, "reject"] as const) {
+        now = 0;
+        let signal: AbortSignal | null | undefined;
+        let canceled = false;
+        let reads = 0;
+        const fetchImpl = (async (_url: RequestInfo | URL, init?: RequestInit) => {
+          signal = init?.signal;
+          now = 100;
+          if (outcome === "reject") throw new Error("private provider details");
+          return new Response(new ReadableStream<Uint8Array>({
+            pull() { reads += 1; },
+            cancel() { canceled = true; }
+          }, { highWaterMark: 0 }), { status: outcome });
+        }) as typeof fetch;
+        await expect(publishNotification({
+          env: env(), title: "Synthetic", message: "One-way notification",
+          timeoutMs: 100, fetchImpl
+        })).rejects.toThrow(/^NOFAX_NTFY_PUBLISH_TIMEOUT$/);
+        expect(signal?.aborted).toBe(true);
+        if (outcome !== "reject") expect(canceled).toBe(true);
+        expect(reads).toBe(0);
+      }
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it("classifies provider diagnostics completed at the deadline as a timeout", async () => {
+    let now = 0;
+    let signal: AbortSignal | null | undefined;
+    const clock = vi.spyOn(performance, "now").mockImplementation(() => now);
+    try {
+      const fetchImpl = (async (_url: RequestInfo | URL, init?: RequestInit) => {
+        signal = init?.signal;
+        return new Response(new ReadableStream<Uint8Array>({
+          pull(controller) {
+            now = 100;
+            controller.enqueue(new TextEncoder().encode('{"code":50301}'));
+            controller.close();
+          }
+        }, { highWaterMark: 0 }), { status: 503 });
+      }) as typeof fetch;
+      await expect(publishNotification({
+        env: env(), title: "Synthetic", message: "One-way notification",
+        timeoutMs: 100, fetchImpl
+      })).rejects.toThrow(/^NOFAX_NTFY_PUBLISH_TIMEOUT$/);
+      expect(signal?.aborted).toBe(true);
+    } finally {
+      clock.mockRestore();
+    }
   });
 
   it("releases authenticated rejection bodies without leaking provider details", async () => {
