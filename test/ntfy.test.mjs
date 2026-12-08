@@ -1139,6 +1139,30 @@ test('notification POSTs reject late success even before their timeout callback 
   });
 });
 
+test('notification POSTs classify overdue transport rejections as ambiguous timeouts', async () => {
+  const stall = () => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 45);
+  for (const asyncFailure of [false, true]) {
+    let signal;
+    const fetchImpl = (_url, init) => {
+      signal = init.signal;
+      stall();
+      const error = new Error('private provider details');
+      if (asyncFailure) return Promise.reject(error);
+      throw error;
+    };
+    await assert.rejects(sendNotification({
+      config, title: 'Synthetic', message: 'Synthetic', timeoutMs: 20, fetchImpl
+    }), (error) => error?.message === 'NOFAX_NTFY_PUBLISH_TIMEOUT' &&
+      error.deliveryState === 'ambiguous');
+    assert.equal(signal.aborted, true);
+  }
+  await assert.rejects(sendNotification({
+    config, title: 'Synthetic', message: 'Synthetic', timeoutMs: 1000,
+    fetchImpl: async () => { throw new Error('private provider details'); }
+  }), (error) => error?.message === 'NOFAX_NTFY_PUBLISH_NETWORK' &&
+    error.deliveryState === 'ambiguous');
+});
+
 test('a null optional signal cannot disable the direct notification deadline', async () => {
   let resolveFetch;
   let observedSignal;
@@ -1391,6 +1415,32 @@ test('pollRemoteResponse releases a late response body when fetch ignores abort'
   resolveRequest(new Response(new ReadableStream({ cancel() { cancelled += 1; } })));
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(cancelled, 1, 'late polling responses must not retain an unread body');
+});
+
+test('pollRemoteResponse treats overdue fetch and body rejections as unanswered', async () => {
+  const stall = () => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 45);
+  const options = {
+    config, responseTopic: 'nofax_r_synthetic_private_response_capability',
+    requestId: 'synthetic-request-id', allowed: ['allow', 'deny'], kind: 'approval'
+  };
+  for (const stage of ['fetch', 'body']) {
+    let signal;
+    const result = await pollRemoteResponse({
+      ...options, timeoutMs: 20,
+      fetchImpl: async (_url, init) => {
+        signal = init.signal;
+        const fail = () => { stall(); throw new Error('private provider details'); };
+        if (stage === 'fetch') fail();
+        return new Response(new ReadableStream({ pull: fail }, { highWaterMark: 0 }));
+      }
+    });
+    assert.equal(result, null, stage);
+    assert.equal(signal.aborted, true, stage);
+  }
+  await assert.rejects(pollRemoteResponse({
+    ...options, timeoutMs: 1000,
+    fetchImpl: async () => { throw new Error('private provider details'); }
+  }), /NOFAX_NTFY_POLL_NETWORK/);
 });
 
 test('pollRemoteResponse cancels a locked response body when reading times out', async () => {
