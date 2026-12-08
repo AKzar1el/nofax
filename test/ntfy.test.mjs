@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
-import { createRemoteRequest, normalizeOptions, pollRemoteResponse, requestApproval, requestChoice, sendNotification, waitRemoteResponse } from '../src/ntfy.mjs';
+import { createRemoteRequest, normalizeOptions, pollRemoteResponse, requestApproval, requestChoice, sendNotification, sendResponseConfirmation, waitRemoteResponse } from '../src/ntfy.mjs';
 
 const config = { version: 1, server: 'https://ntfy.sh', topic: 'nofax_abcdefghijklmnopqrstuvwxyzABCDEF', timeoutSeconds: 300 };
 
@@ -1104,6 +1104,39 @@ test('standalone notification times out ambiguously even when fetch ignores abor
     (error) => error?.message === 'NOFAX_NTFY_PUBLISH_TIMEOUT' && error.deliveryState === 'ambiguous'
   );
   assert.equal(observedSignal.aborted, true);
+});
+
+test('notification POSTs reject late success even before their timeout callback runs', async () => {
+  const timeoutMs = 20;
+  const stall = () => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 45);
+  const options = { config, title: 'Synthetic', message: 'Synthetic' };
+  const timeoutError = (error) => error?.message === 'NOFAX_NTFY_PUBLISH_TIMEOUT' &&
+    error.deliveryState === 'ambiguous';
+  let cancelled = 0;
+  const signals = [];
+  const fetchImpl = async (_url, init) => {
+    signals.push(init.signal);
+    stall();
+    return new Response(new ReadableStream({ cancel() { cancelled += 1; } }));
+  };
+  await assert.rejects(sendNotification({ ...options, timeoutMs, fetchImpl }), timeoutError);
+
+  let persisted;
+  await assert.rejects(createRemoteRequest({
+    ...options, options: ['allow'], publishTimeoutMs: timeoutMs, fetchImpl,
+    beforePublish: async (remote) => { persisted = remote; }
+  }), timeoutError);
+  assert.ok(persisted?.requestId, 'ambiguous publication must retain its pending request');
+
+  assert.equal(await sendResponseConfirmation({
+    config, response: { decision: 'allow' }, timeoutMs, fetchImpl
+  }), false);
+  assert.equal(signals.length, 3);
+  assert.ok(signals.every((signal) => signal.aborted));
+  assert.equal(cancelled, 3, 'all overdue response bodies must be released');
+  await sendNotification({
+    ...options, timeoutMs: 1000, fetchImpl: async () => jsonResponse({ id: 'published' })
+  });
 });
 
 test('a null optional signal cannot disable the direct notification deadline', async () => {
