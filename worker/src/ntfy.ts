@@ -251,8 +251,10 @@ export async function publishNotification({
   });
 
   const controller = new AbortController();
+  const deadlineAt = performance.now() + timeoutMs;
   let timeoutId: ReturnType<typeof setTimeout> | undefined;
   let timedOut = false;
+  const expired = () => timedOut || performance.now() >= deadlineAt;
   const deadline = new Promise<never>((_, reject) => {
     timeoutId = setTimeout(() => {
       timedOut = true;
@@ -276,10 +278,16 @@ export async function publishNotification({
         body
       });
     } catch {
-      if (timedOut) throw new Error("NOFAX_NTFY_PUBLISH_TIMEOUT");
+      if (expired()) throw new Error("NOFAX_NTFY_PUBLISH_TIMEOUT");
       throw new Error("NOFAX_NTFY_PUBLISH_NETWORK");
     }
 
+    // Promise continuations can outrun an overdue timer. Never inspect a late
+    // provider response or report its status as a timely delivery.
+    if (expired()) {
+      releaseResponseBody(response);
+      throw new Error("NOFAX_NTFY_PUBLISH_TIMEOUT");
+    }
     if (!response.ok) {
       try {
         throw await publishError(response, authorization !== undefined, controller.signal);
@@ -292,6 +300,14 @@ export async function publishNotification({
 
   try {
     await Promise.race([publish(), deadline]);
+    if (expired()) throw new Error("NOFAX_NTFY_PUBLISH_TIMEOUT");
+  } catch (error) {
+    // Reading provider diagnostics can also finish after the deadline.
+    if (expired()) {
+      controller.abort();
+      throw new Error("NOFAX_NTFY_PUBLISH_TIMEOUT");
+    }
+    throw error;
   } finally {
     if (timeoutId !== undefined) clearTimeout(timeoutId);
   }
