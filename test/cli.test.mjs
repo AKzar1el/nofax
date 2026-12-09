@@ -1064,6 +1064,44 @@ test('JSON-escaped lone surrogates in hook keys or values fall back before remot
   }
 });
 
+test('hook JSON rejects overflowing numbers before loading config or requesting approval', async () => {
+  for (const adapter of ['claude', 'codex', 'gemini']) {
+    const event = adapter === 'gemini' ? 'BeforeTool' : 'PermissionRequest';
+    for (const number of ['1e309', '-1e309']) {
+      const stdinText = `{"hook_event_name":"${event}","tool_name":"Bash","tool_input":{"args":[{"limit":${number}}]}}`;
+      assert.equal(Number.isFinite(JSON.parse(stdinText).tool_input.args[0].limit), false);
+      const stdout = capture();
+      const stderr = capture();
+      let effects = 0;
+      const code = await runCli(['hook', adapter], {
+        stdinText, stdout, stderr,
+        loadConfigImpl: async () => { effects += 1; return {}; },
+        requestApprovalImpl: async () => { effects += 1; return { decision: 'allow' }; }
+      });
+      assert.equal(code, 0, adapter);
+      assert.equal(effects, 0, `${adapter} must not present an overflowing number as null`);
+      assert.match(stderr.read(), /NOFAX_HOOK_INVALID_JSON/);
+      assert.equal(stdout.read(), adapter === 'gemini' ? '{"decision":"ask"}\n' : '');
+    }
+  }
+});
+
+test('hook JSON preserves ordinary finite numeric arguments and null in approval previews', async () => {
+  const stdout = capture();
+  const stderr = capture();
+  let message;
+  const code = await runCli(['hook', 'codex'], {
+    stdinText: '{"hook_event_name":"PermissionRequest","tool_name":"Bash","tool_input":{"args":[0,-42,1.25,1e100,null]}}',
+    stdout, stderr,
+    loadConfigImpl: async () => ({}),
+    requestApprovalImpl: async (request) => { message = request.message; return { decision: 'deny' }; }
+  });
+  assert.equal(code, 0);
+  assert.deepEqual(JSON.parse(message.split('Request:\n')[1]).args, [0, -42, 1.25, 1e100, null]);
+  assert.equal(JSON.parse(stdout.read()).hookSpecificOutput.decision.behavior, 'deny');
+  assert.equal(stderr.read(), '');
+});
+
 test('hook JSON accepts paired escaped surrogates and literal escape text', async () => {
   const stdout = capture();
   const stderr = capture();
