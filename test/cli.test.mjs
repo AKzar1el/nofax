@@ -664,6 +664,31 @@ test('CLI diagnostics expose invisible Unicode that can disguise approval words'
   assert.equal(stderr.read(), 'nofax: A\\u200blow D\\u200deny \\u00ad\\u2060\\ufeff\n');
 });
 
+test('CLI and hook diagnostics preserve malformed UTF-16 as visible escapes', async () => {
+  const diagnostic = 'A\ud800llow D\udc00eny \u{1f600}';
+  const expected = 'nofax: A\\ud800llow D\\udc00eny \u{1f600}\n';
+  for (const hook of [false, true]) {
+    const stdout = capture();
+    const stderr = capture();
+    const code = await runCli(hook ? ['hook', 'claude'] : ['notify', 'Synthetic'], {
+      stdout,
+      stderr,
+      loadConfigImpl: async () => ({}),
+      ...(hook ? {
+        stdinText: JSON.stringify({ hook_event_name: 'PermissionRequest', tool_name: 'Bash', tool_input: {} }),
+        requestApprovalImpl: async () => { throw new Error(diagnostic); }
+      } : {
+        sendNotificationImpl: async () => { throw new Error(diagnostic); }
+      })
+    });
+    assert.equal(code, hook ? 0 : 1);
+    assert.equal(stdout.read(), '');
+    assert.equal(stderr.read().split('\n')[0] + '\n', expected);
+    assert.ok(stderr.read().isWellFormed());
+    if (hook) assert.match(stderr.read(), /native approval/i);
+  }
+});
+
 test('CLI diagnostics escape blank filler and formatting marks used to spoof decision words', async () => {
   const stdout = capture();
   const stderr = capture();
