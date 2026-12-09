@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { boundRefinementText } from './response-text.mjs';
-import { hasDuplicateEnvelopeKeys } from './json-envelope.mjs';
+import { parseUniqueEnvelope } from './json-envelope.mjs';
 
 const SECRET_KEY = /(?:^|[_-])(token|password|passwd|secret|api[_-]?key|authorization|cookie|session[_-]?(?:id|key)|credential|private[_-]?key)(?:$|[_-])/i;
 const MAX_STRING = 500;
@@ -1258,14 +1258,15 @@ export function parseResponseMessage(message, authority) {
   if (kind === 'refinement' && (decisions.size !== 1 || !decisions.has('refine'))) return null;
   let parsed;
   try {
-    parsed = JSON.parse(message);
+    // Bind the wire version to its exact decimal value without interpreting
+    // numeric values in unrelated provider metadata.
+    parsed = parseUniqueEnvelope(message, { preserveTopLevelNumbers: ['v'] });
   } catch {
     return null;
   }
   if (!parsed || parsed.v !== 1 || parsed.requestId !== requestId || typeof parsed.decision !== 'string') {
     return null;
   }
-  if (hasDuplicateEnvelopeKeys(message)) return null;
   const decision = parsed.decision.trim();
   if (!decisions.has(decision)) return null;
 

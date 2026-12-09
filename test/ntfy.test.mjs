@@ -883,6 +883,23 @@ test('ntfy poll ignores duplicate transport envelope keys before a valid decisio
   }), { decision: 'deny' });
 });
 
+test('ntfy poll ignores rounded protocol versions before a valid denial', async () => {
+  const requestId = 'synthetic-request-id';
+  const responseTopic = 'nofax_r_synthetic_private_response_capability';
+  const event = (version, decision) => JSON.stringify({
+    event: 'message', topic: responseTopic,
+    message: `{"v":${version},"requestId":"${requestId}","decision":"${decision}"}`
+  }) + '\n';
+  const invalid = event('1.0000000000000001', 'allow');
+  const valid = event('1', 'deny');
+  for (const [body, expected] of [[invalid, null], [invalid + valid, { decision: 'deny' }]]) {
+    assert.deepEqual(await pollRemoteResponse({
+      config, responseTopic, requestId, allowed: ['allow', 'deny'], kind: 'approval',
+      fetchImpl: async () => new Response(body)
+    }), expected);
+  }
+});
+
 test('ntfy poll accepts multibyte UTF-8 split across stream chunks', async () => {
   const requestId = 'synthetic-request-id';
   const decision = JSON.stringify({ v: 1, requestId, decision: 'allow' });

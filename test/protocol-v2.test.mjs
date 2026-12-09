@@ -9,6 +9,20 @@ test('parseResponseMessage returns a structured allow response', () => {
   assert.deepEqual(result, { decision: 'allow' });
 });
 
+test('parseResponseMessage requires an exact version without interpreting ignored metadata', () => {
+  const authority = { requestId: 'nfx_test', kind: 'approval', allowed: ['allow', 'deny'] };
+  const envelope = (key, version, metadata = 'null') =>
+    `{"${key}":${version},"requestId":"nfx_test","decision":"allow","metadata":${metadata}}`;
+  for (const version of ['1.0000000000000001', '0.99999999999999999', '10000000000000001e-16']) {
+    assert.equal(parseResponseMessage(envelope('v', version), authority), null, version);
+    assert.equal(parseResponseMessage(envelope('\\u0076', version), authority), null, version);
+  }
+  for (const version of ['1', '1.0', '1e0', '100e-2']) {
+    assert.deepEqual(parseResponseMessage(envelope('v', version, '{"v":1.0000000000000001,"data":[1e999]}'), authority), { decision: 'allow' });
+  }
+  assert.deepEqual(parseResponseMessage('{"metadata":{"v":0.99999999999999999},"\\u0076":1,"requestId":"nfx_test","decision":"allow"}', authority), { decision: 'allow' });
+});
+
 test('parseResponseMessage rejects ambiguous duplicate envelope keys', () => {
   const authority = { requestId: 'nfx_test', kind: 'approval', allowed: ['allow', 'deny', 'refine'] };
   for (const message of [
