@@ -207,6 +207,9 @@ export async function initConfig({ home, env, server, topic, timeoutSeconds, for
     topic: topic === undefined ? createPhoneTopic() : topic,
     timeoutSeconds: timeoutSeconds === undefined ? (savedConfig?.timeoutSeconds ?? DEFAULT_TIMEOUT_SECONDS) : timeoutSeconds
   });
+  // Never create a configuration that the bounded reader cannot reload.
+  const serialized = `${JSON.stringify(config, null, 2)}\n`;
+  if (Buffer.byteLength(serialized, 'utf8') > MAX_CONFIG_BYTES) throw new Error('NOFAX_CONFIG_TOO_LARGE');
   await mkdir(root, { recursive: true, mode: 0o700 });
   const path = join(root, 'config.json');
   const temporaryPath = join(root, `.config.json.${randomUUID()}.tmp`);
@@ -218,7 +221,7 @@ export async function initConfig({ home, env, server, topic, timeoutSeconds, for
     const file = await open(temporaryPath, 'wx', 0o600);
     temporaryCreated = true;
     try {
-      await file.writeFile(`${JSON.stringify(config, null, 2)}\n`, 'utf8');
+      await file.writeFile(serialized, 'utf8');
       await file.sync();
     } finally {
       await file.close();
