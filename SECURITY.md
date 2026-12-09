@@ -44,6 +44,8 @@ Local durable requests are single-use. Once a valid terminal response is accepte
 
 The Claude Code and Codex adapters fail closed. If the local transport times out, returns malformed data, or encounters a network/polling error, Nofax does not synthesize an Allow decision.
 
+Local approval hooks reject JSON numbers whose values would change in the approval preview (for example through overflow, rounding, or underflow) before making a remote request. Native approval remains responsible for those inputs.
+
 ### Redaction is best-effort
 
 Nofax redacts values under common secret-bearing object keys and bounds serialized payloads. It cannot reliably detect a credential embedded in arbitrary free-form command text. Treat all notification content accordingly.

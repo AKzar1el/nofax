@@ -1086,18 +1086,39 @@ test('hook JSON rejects overflowing numbers before loading config or requesting 
   }
 });
 
+test('hook JSON rejects numeric values that change when rendered for approval', async () => {
+  for (const adapter of ['claude', 'codex', 'gemini']) {
+    const event = adapter === 'gemini' ? 'BeforeTool' : 'PermissionRequest';
+    for (const number of ['9007199254740993', '-9007199254740993', '0.10000000000000001', '1e-400', '-1e-400', '-0']) {
+      const stdinText = `{"hook_event_name":"${event}","tool_name":"Bash","tool_input":{"args":[{"limit":${number}}]}}`;
+      const stdout = capture();
+      const stderr = capture();
+      let effects = 0;
+      const code = await runCli(['hook', adapter], {
+        stdinText, stdout, stderr,
+        loadConfigImpl: async () => { effects += 1; return {}; },
+        requestApprovalImpl: async () => { effects += 1; return { decision: 'allow' }; }
+      });
+      assert.equal(code, 0, adapter);
+      assert.equal(effects, 0, `${adapter} must not present a changed numeric value (${number})`);
+      assert.match(stderr.read(), /NOFAX_HOOK_INVALID_JSON/);
+      assert.equal(stdout.read(), adapter === 'gemini' ? '{"decision":"ask"}\n' : '');
+    }
+  }
+});
+
 test('hook JSON preserves ordinary finite numeric arguments and null in approval previews', async () => {
   const stdout = capture();
   const stderr = capture();
   let message;
   const code = await runCli(['hook', 'codex'], {
-    stdinText: '{"hook_event_name":"PermissionRequest","tool_name":"Bash","tool_input":{"args":[0,-42,1.25,1e100,null]}}',
+    stdinText: '{"hook_event_name":"PermissionRequest","tool_name":"Bash","tool_input":{"args":[0,-42,1.2500e+0,1e100,null,100e-2,9007199254740991,0e+999999999999,"9007199254740993",5e-324]}}',
     stdout, stderr,
     loadConfigImpl: async () => ({}),
     requestApprovalImpl: async (request) => { message = request.message; return { decision: 'deny' }; }
   });
   assert.equal(code, 0);
-  assert.deepEqual(JSON.parse(message.split('Request:\n')[1]).args, [0, -42, 1.25, 1e100, null]);
+  assert.deepEqual(JSON.parse(message.split('Request:\n')[1]).args, [0, -42, 1.25, 1e100, null, 1, 9007199254740991, 0, '9007199254740993', 5e-324]);
   assert.equal(JSON.parse(stdout.read()).hookSpecificOutput.decision.behavior, 'deny');
   assert.equal(stderr.read(), '');
 });
