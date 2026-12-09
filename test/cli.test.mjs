@@ -260,7 +260,21 @@ test('pending defaults to twenty and rejects invalid limits before scanning', as
   assert.equal(stderr.read(), '');
   assert.equal(calls, 1);
 
-  for (const value of ['0', '101', '1.5', 'NaN']) {
+  for (const value of ['10', '1e1', '010', '+10.0', '0xa']) {
+    const out = capture();
+    const err = capture();
+    assert.equal(await runCli(['pending', '--limit', value], {
+      stdout: out, stderr: err,
+      listPendingRequestsImpl: async ({ limit }) => {
+        assert.equal(limit, 10);
+        return [];
+      }
+    }), 0);
+    assert.deepEqual(JSON.parse(out.read()), { requests: [] });
+    assert.equal(err.read(), '');
+  }
+
+  for (const value of ['0', '101', '1.5', 'NaN', '1.00000000000000001', '100.000000000000001', '9.9999999999999999e0']) {
     const out = capture();
     const err = capture();
     assert.equal(await runCli(['pending', '--limit', value], {
@@ -416,6 +430,27 @@ test('concurrent initializers disclose only the winning new subscription topic',
       assert.match(stdout, /already initialized/);
       assert.match(stdout, /config --show-topic/);
     }
+  }
+});
+
+test('init rejects rounded fractional timeouts without replacing saved configuration', async (t) => {
+  const home = await mkdtemp(join(tmpdir(), 'nofax-cli-exact-timeout-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const env = { NOFAX_HOME: home };
+  assert.equal(await runCli(['init', '--timeout', '7.25e2'], {
+    env, stdout: capture(), stderr: capture()
+  }), 0);
+  const path = join(home, 'config.json');
+  const original = await readFile(path, 'utf8');
+  assert.equal((await loadConfig({ home })).timeoutSeconds, 725);
+
+  for (const value of ['5.00000000000000001', '4.99999999999999999', '3600.0000000000001']) {
+    const stdout = capture();
+    const stderr = capture();
+    assert.equal(await runCli(['init', '--force', '--timeout', value], { env, stdout, stderr }), 1);
+    assert.equal(stdout.read(), '');
+    assert.match(stderr.read(), /NOFAX_TIMEOUT_INVALID/);
+    assert.equal(await readFile(path, 'utf8'), original);
   }
 });
 

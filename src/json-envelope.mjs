@@ -12,6 +12,12 @@ function canonicalDecimal(literal) {
   return `${negative ? '-' : ''}${digits.slice(start, end)}e${scale}`;
 }
 
+export function isExactDecimalNumber(literal, value) {
+  const rendered = String(value);
+  return Number.isFinite(value) &&
+    (literal === rendered || canonicalDecimal(literal) === canonicalDecimal(rendered));
+}
+
 function scanEnvelope(message, { nested = false, preserveNumbers = false, preserveTopLevelNumbers = [], onLossyTopLevelNumber } = {}) {
   // The caller has already validated JSON syntax. By default scan only
   // envelope keys; hook input also binds the nested tool arguments.
@@ -44,8 +50,7 @@ function scanEnvelope(message, { nested = false, preserveNumbers = false, preser
       numberPattern.lastIndex = index;
       const literal = numberPattern.exec(message)[0];
       const value = Number(literal);
-      const rendered = String(value);
-      if (!Number.isFinite(value) || (literal !== rendered && canonicalDecimal(literal) !== canonicalDecimal(rendered))) {
+      if (!isExactDecimalNumber(literal, value)) {
         if (preserveNumbers || frames.length !== 1 || !onLossyTopLevelNumber?.(topLevelKey)) {
           throw new SyntaxError('Lossy JSON number');
         }
