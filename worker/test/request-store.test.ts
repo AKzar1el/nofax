@@ -374,6 +374,7 @@ describe("NofaxRequestStore", () => {
       nowMs: 2_000
     });
     expect(result?.request.text?.length).toBe(2_000);
+    expect(result?.request.text).toBe(`${"x".repeat(1_988)}\u2026[truncated]`);
   });
 
   it("rejects malformed Unicode refinement text before persisting a human decision", async () => {
@@ -404,7 +405,39 @@ describe("NofaxRequestStore", () => {
       text: `${"x".repeat(1_999)}\u{1F642} remainder`,
       nowMs: 2_000
     });
-    expect(result?.request.text).toBe("x".repeat(1_999));
+    expect(result?.request.text).toBe(`${"x".repeat(1_988)}\u2026[truncated]`);
+  });
+
+  it.each([
+    ["combining character", "x".repeat(1_987), "e\u0301"],
+    ["joined emoji", "x".repeat(1_986), "\u{1F469}\u200D\u{1F4BB}"],
+    ["oversized first grapheme", "", `e${"\u0301".repeat(2_000)}`]
+  ])("truncates refinement text at a complete grapheme: %s", async (name, prefix, grapheme) => {
+    const stub = store(`refine-grapheme-${name}`);
+    const input = pending({ kind: "refinement", allowed: ["refine"] });
+    await stub.createRequest(input);
+    const result = await stub.resolveByCallbackHash({
+      callbackHash: input.callbackHash,
+      decision: "refine",
+      text: `${prefix}${grapheme}${"z".repeat(20)}`,
+      nowMs: 2_000
+    });
+    expect(result?.request.text).toBe(`${prefix}\u2026[truncated]`);
+    expect((await stub.getRequest(input.requestId))?.text).toBe(result?.request.text);
+  });
+
+  it("preserves a complete refinement at the exact text limit", async () => {
+    const stub = store("refine-grapheme-exact-limit");
+    const input = pending({ kind: "refinement", allowed: ["refine"] });
+    await stub.createRequest(input);
+    const text = `${"x".repeat(1_998)}e\u0301`;
+    const result = await stub.resolveByCallbackHash({
+      callbackHash: input.callbackHash,
+      decision: "refine",
+      text,
+      nowMs: 2_000
+    });
+    expect(result?.request.text).toBe(text);
   });
 
   it("treats expired or unknown callbacks as unavailable", async () => {
