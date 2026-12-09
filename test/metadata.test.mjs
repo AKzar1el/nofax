@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { readFile, readdir } from "node:fs/promises";
 import test from "node:test";
 import { DEFAULT_TIMEOUT_SECONDS } from "../src/config.mjs";
 
@@ -8,6 +8,25 @@ const root = new URL("../", import.meta.url);
 async function readJson(relativePath) {
   return JSON.parse(await readFile(new URL(relativePath, root), "utf8"));
 }
+
+async function listModules(directory) {
+  const entries = await readdir(new URL(`${directory}/`, root), { withFileTypes: true });
+  const paths = [];
+  for (const entry of entries) {
+    const path = `${directory}/${entry.name}`;
+    if (entry.isDirectory()) paths.push(...await listModules(path));
+    else if (entry.isFile() && /\.(?:[cm]?js)$/.test(path)) paths.push(path);
+  }
+  return paths;
+}
+
+test("package syntax gate checks every shipped JavaScript module", async () => {
+  const { scripts } = await readJson("package.json");
+  const commands = new Set(scripts.check.split(/\s*&&\s*/));
+  const modules = [...await listModules("bin"), ...await listModules("src")].sort();
+  const missing = modules.filter((path) => !commands.has(`node --check ${path}`));
+  assert.deepEqual(missing, [], "Every shipped module must be covered by npm run check");
+});
 
 test("MCP Registry metadata matches the published package contract", async () => {
   const packageJson = await readJson("package.json");
