@@ -101,6 +101,24 @@ test('adapters reject the wrong hook event type', async () => {
   await assert.rejects(() => handleCodexPermissionRequest({ ...codexInput, hook_event_name: 'Stop' }, { config }), /NOFAX_CODEX_EVENT/);
 });
 
+test('permission adapters reject blank or malformed tool names without requesting approval', async () => {
+  const cases = [
+    [handleClaudePermissionRequest, claudeInput, /NOFAX_CLAUDE_TOOL/],
+    [handleCodexPermissionRequest, codexInput, /NOFAX_CODEX_TOOL/],
+    [handleGeminiHook, { hook_event_name: 'BeforeTool' }, /NOFAX_GEMINI_TOOL/]
+  ];
+  let approvals = 0;
+  for (const [handler, input, error] of cases) {
+    for (const tool_name of ['', ' \t\r\n', '\u00a0\u3000', '\ud800']) {
+      await assert.rejects(() => handler({ ...input, tool_name }, {
+        config,
+        requestApprovalImpl: async () => { approvals += 1; return { decision: 'allow' }; }
+      }), error);
+    }
+  }
+  assert.equal(approvals, 0);
+});
+
 test('Gemini adapter forwards Notification events without pretending to approve them', async () => {
   const sent = [];
   const result = await handleGeminiNotification({

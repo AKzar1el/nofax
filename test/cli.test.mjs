@@ -948,6 +948,29 @@ test('non-object hook JSON falls back before configuration or remote effects', a
   }
 });
 
+test('blank tool names leave all CLI permission hooks on native approval', async () => {
+  for (const adapter of ['claude', 'codex', 'gemini']) {
+    for (const tool_name of [' \t\r\n', '\u00a0\u3000']) {
+      const stdout = capture();
+      const stderr = capture();
+      let approvals = 0;
+      const code = await runCli(['hook', adapter], {
+        stdinText: JSON.stringify({
+          hook_event_name: adapter === 'gemini' ? 'BeforeTool' : 'PermissionRequest',
+          tool_name, tool_input: { command: 'npm test' }
+        }),
+        stdout, stderr,
+        loadConfigImpl: async () => ({}),
+        requestApprovalImpl: async () => { approvals += 1; return { decision: 'allow' }; }
+      });
+      assert.equal(code, 0, adapter);
+      assert.equal(approvals, 0, `${adapter} must not request approval for a blank tool name`);
+      assert.match(stderr.read(), new RegExp(`NOFAX_${adapter.toUpperCase()}_TOOL`));
+      assert.equal(stdout.read(), adapter === 'gemini' ? '{"decision":"ask"}\n' : '');
+    }
+  }
+});
+
 test('hook JSON permits unique escaped keys and repeated names in separate nested objects', async () => {
   const stdout = capture();
   const stderr = capture();

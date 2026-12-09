@@ -3,7 +3,7 @@ import { requestApproval } from '../ntfy.mjs';
 
 function assertClaudePermissionRequest(input) {
   if (!input || input.hook_event_name !== 'PermissionRequest') throw new Error('NOFAX_CLAUDE_EVENT');
-  if (typeof input.tool_name !== 'string' || !input.tool_name) throw new Error('NOFAX_CLAUDE_TOOL');
+  if (typeof input.tool_name !== 'string' || !input.tool_name.trim() || !input.tool_name.isWellFormed()) throw new Error('NOFAX_CLAUDE_TOOL');
 }
 
 export async function handleClaudePermissionRequest(input, {
