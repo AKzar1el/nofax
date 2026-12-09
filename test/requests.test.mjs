@@ -375,7 +375,11 @@ test('legacy resolved projection dated before creation is rejected', async (t) =
 
 test('ISO request creation rejects impossible calendar days instead of normalizing them', async (t) => {
   const root = await home(t);
-  const invalidDays = ['2026-02-30T18:00:00.000Z', '2026-04-31T18:00:00.000Z'];
+  const invalidDays = [
+    '2026-02-30T18:00:00.000Z', '2026-04-31T18:00:00.000Z',
+    '2026-02-30t18:00:00z', '2026-04-31 18:00:00Z',
+    '+002026-02-30T18:00:00Z', ' 2026-02-30 '
+  ];
   for (const createdAt of invalidDays) {
     await assert.rejects(
       savePendingRequest({ home: root, request: { ...pending, createdAt } }),
@@ -393,11 +397,13 @@ test('ISO request creation rejects impossible calendar days instead of normalizi
 test('ISO terminal dates reject calendar overflow but accept a genuine leap day', async (t) => {
   const root = await home(t);
   await savePendingRequest({ home: root, request: pending });
-  await assert.rejects(
-    resolveRequest({ home: root, requestId: pending.requestId, response: { decision: 'deny' }, resolvedAt: '2026-09-31T18:01:00.000Z' }),
-    /NOFAX_REQUEST_RESOLVED_AT_INVALID/
-  );
-  assert.equal((await loadRequest({ home: root, requestId: pending.requestId })).status, 'pending');
+  for (const resolvedAt of ['2026-09-31T18:01:00.000Z', '2026-09-31t18:01:00z', '2026-09-31 18:01:00Z', '+002026-09-31T18:01:00Z']) {
+    await assert.rejects(
+      resolveRequest({ home: root, requestId: pending.requestId, response: { decision: 'deny' }, resolvedAt }),
+      /NOFAX_REQUEST_RESOLVED_AT_INVALID/
+    );
+    assert.equal((await loadRequest({ home: root, requestId: pending.requestId })).status, 'pending');
+  }
 
   const leapRoot = await home(t);
   const leapRequest = { ...pending, createdAt: '2024-02-28T18:00:00.000Z' };
@@ -406,6 +412,18 @@ test('ISO terminal dates reject calendar overflow but accept a genuine leap day'
     home: leapRoot, requestId: pending.requestId, response: { decision: 'deny' }, resolvedAt: '2024-02-29T18:01:00.000Z'
   });
   assert.equal(resolved.decision, 'deny');
+});
+
+test('valid calendar variants and legacy timestamp formats remain readable', async (t) => {
+  for (const createdAt of [
+    '2024-02-29t18:00:00z', '2024-02-29 18:00:00Z', '+002024-02-29T18:00:00Z',
+    ' 2024-02-29 ', 'Thu, 29 Feb 2024 18:00:00 GMT'
+  ]) {
+    const root = await home(t);
+    const request = { ...pending, createdAt };
+    await savePendingRequest({ home: root, request });
+    assert.deepEqual(await loadRequest({ home: root, requestId: pending.requestId }), request);
+  }
 });
 
 test('discardPendingRequest removes only unresolved pending state', async (t) => {

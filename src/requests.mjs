@@ -20,8 +20,9 @@ function parseRequestTimestamp(value) {
   if (typeof value !== 'string') return NaN;
   const parsed = Date.parse(value);
   if (!Number.isFinite(parsed)) return NaN;
-  // Date.parse normalizes impossible ISO calendar days, e.g. February 30.
-  const calendar = /^(\d{4})-(\d{2})-(\d{2})(?:T|$)/.exec(value);
+  // Date.parse normalizes impossible calendar days even with alternate time
+  // separators, surrounding whitespace, or signed six-digit ISO years.
+  const calendar = /^\s*([+-]\d{6}|\d{4})-(\d{2})-(\d{2})(?!\d)/.exec(value);
   if (!calendar) return parsed; // Preserve preexisting non-ISO record compatibility.
   const year = Number(calendar[1]);
   const month = Number(calendar[2]);
