@@ -185,6 +185,9 @@ async function runHook(adapter, deps) {
   let input;
   try {
     input = parseUniqueEnvelope(inputText, { nested: true, preserveNumbers: true });
+    if (input === null || typeof input !== 'object' || Array.isArray(input)) {
+      throw new SyntaxError('Hook envelope must be a JSON object');
+    }
     assertRepresentableHookValues(input);
   } catch {
     throw new Error('NOFAX_HOOK_INVALID_JSON');

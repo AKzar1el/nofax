@@ -893,6 +893,26 @@ test('ambiguous hook JSON keys fall back before configuration or remote effects'
   }
 });
 
+test('non-object hook JSON falls back before configuration or remote effects', async () => {
+  for (const adapter of ['claude', 'codex', 'gemini']) {
+    for (const stdinText of ['null', 'true', 'false', '42', '"PermissionRequest"', '[]', '[{"tool_name":"Bash"}]']) {
+      const stdout = capture();
+      const stderr = capture();
+      let effects = 0;
+      const code = await runCli(['hook', adapter], {
+        stdinText, stdout, stderr,
+        loadConfigImpl: async () => { effects += 1; return {}; },
+        requestApprovalImpl: async () => { effects += 1; return { decision: 'allow' }; },
+        sendNotificationImpl: async () => { effects += 1; }
+      });
+      assert.equal(code, 0, adapter);
+      assert.equal(effects, 0, `${adapter} must reject non-object hook JSON: ${stdinText}`);
+      assert.match(stderr.read(), /NOFAX_HOOK_INVALID_JSON/);
+      assert.equal(stdout.read(), adapter === 'gemini' ? '{"decision":"ask"}\n' : '');
+    }
+  }
+});
+
 test('hook JSON permits unique escaped keys and repeated names in separate nested objects', async () => {
   const stdout = capture();
   const stderr = capture();
