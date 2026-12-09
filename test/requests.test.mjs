@@ -228,6 +228,36 @@ test('oversized terminal claims cannot be ignored or replaced by a pending recor
   await assert.rejects(discardPendingRequest({ home: root, requestId: pending.requestId }), /NOFAX_REQUEST_TERMINAL_TOO_LARGE/);
 });
 
+test('oversized new pending records are rejected before creating an unreadable record', async (t) => {
+  const root = await home(t);
+  const createdAt = '\u00a0'.repeat(35_000) + '2026-09-09 18:00:00Z';
+  assert.ok(Number.isFinite(Date.parse(createdAt)));
+  const request = { ...pending, createdAt };
+  assert.ok(JSON.stringify(request).length < 64 * 1024);
+  await assert.rejects(savePendingRequest({ home: root, request }), /NOFAX_REQUEST_TOO_LARGE/);
+  await assert.rejects(loadRequest({ home: root, requestId: pending.requestId }), /NOFAX_REQUEST_NOT_FOUND/);
+  assert.deepEqual(await savePendingRequest({ home: root, request: pending }), pending);
+  assert.deepEqual(await loadRequest({ home: root, requestId: pending.requestId }), pending);
+});
+
+test('oversized terminal writes leave the pending record recoverable and accept the byte limit', async (t) => {
+  const root = await home(t);
+  await savePendingRequest({ home: root, request: pending });
+  const resolvedAt = '2026-09-09 18:01:00Z';
+  const terminal = { ...pending, status: 'resolved', resolvedAt, decision: 'deny' };
+  const padding = 64 * 1024 - Buffer.byteLength(JSON.stringify(terminal, null, 2) + '\n');
+  const atLimit = ' '.repeat(padding) + resolvedAt;
+  await assert.rejects(resolveRequest({
+    home: root, requestId: pending.requestId, response: { decision: 'deny' }, resolvedAt: ' ' + atLimit
+  }), /NOFAX_REQUEST_TERMINAL_TOO_LARGE/);
+  assert.deepEqual(await loadRequest({ home: root, requestId: pending.requestId }), pending);
+  assert.deepEqual(await resolveRequest({
+    home: root, requestId: pending.requestId, response: { decision: 'deny' }, resolvedAt: atLimit
+  }), { ...terminal, resolvedAt: atLimit });
+  assert.equal((await readFile(join(root, 'requests', `${pending.requestId}.terminal.json`))).byteLength, 64 * 1024);
+  assert.deepEqual(await loadRequest({ home: root, requestId: pending.requestId }), { ...terminal, resolvedAt: atLimit });
+});
+
 test('malformed UTF-8 in a pending record fails closed for read, list, and discard', async (t) => {
   const root = await home(t);
   await savePendingRequest({ home: root, request: pending });

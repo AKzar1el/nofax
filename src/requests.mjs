@@ -167,14 +167,17 @@ async function loadTerminalClaim(path, requestId) {
   }
 }
 
-async function createExclusiveRecord(path, value) {
+async function createExclusiveRecord(path, value, tooLargeCode) {
+  // Enforce the reader's byte limit before creating any durable artifact.
+  const serialized = `${JSON.stringify(value, null, 2)}\n`;
+  if (Buffer.byteLength(serialized, 'utf8') > MAX_REQUEST_RECORD_BYTES) throw new Error(tooLargeCode);
   const temp = `${path}.tmp-${process.pid}-${Math.random().toString(16).slice(2)}`;
   // Exclusive creation prevents a pre-existing hardlink or symlink from
   // redirecting writes; cleanup is limited to the temporary file we created.
   const handle = await open(temp, 'wx', 0o600);
   try {
     try {
-      await handle.writeFile(`${JSON.stringify(value, null, 2)}\n`, 'utf8');
+      await handle.writeFile(serialized, 'utf8');
       await handle.sync();
     } finally {
       await handle.close();
@@ -204,7 +207,7 @@ export async function savePendingRequest({ home, env, request }) {
   if (await loadTerminalClaim(terminal, normalized.requestId) !== null) {
     throw new Error('NOFAX_REQUEST_ALREADY_EXISTS');
   }
-  if (!await createExclusiveRecord(file, normalized)) {
+  if (!await createExclusiveRecord(file, normalized, 'NOFAX_REQUEST_TOO_LARGE')) {
     throw new Error('NOFAX_REQUEST_ALREADY_EXISTS');
   }
   return normalized;
@@ -255,7 +258,7 @@ export async function resolveRequestWithClaim({ home, env, requestId, response, 
     ...(response.text === undefined ? {} : { text: response.text })
   });
   const { terminal } = paths({ home, env, requestId });
-  if (!await createExclusiveRecord(terminal, resolved)) {
+  if (!await createExclusiveRecord(terminal, resolved, 'NOFAX_REQUEST_TERMINAL_TOO_LARGE')) {
     return { request: await loadRequest({ home, env, requestId }), claimed: false };
   }
   return { request: resolved, claimed: true };
