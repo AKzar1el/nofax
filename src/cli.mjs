@@ -159,7 +159,7 @@ function writeJson(stream, value) {
   stream.write(`${JSON.stringify(value)}\n`);
 }
 
-function assertWellFormedHookStrings(input) {
+function assertRepresentableHookValues(input) {
   // Valid UTF-8 JSON can still decode escaped lone surrogates. Check keys and
   // values before approval; an iterative walk avoids recursion on deep input.
   const pending = [input];
@@ -167,6 +167,10 @@ function assertWellFormedHookStrings(input) {
     const value = pending.pop();
     if (typeof value === 'string') {
       if (!value.isWellFormed()) throw new SyntaxError('Malformed hook string');
+    } else if (typeof value === 'number' && !Number.isFinite(value)) {
+      // JSON.parse can overflow to Infinity, which the approval preview would
+      // serialize as null. Fall back to native approval rather than mislead.
+      throw new SyntaxError('Non-finite hook number');
     } else if (value !== null && typeof value === 'object') {
       for (const key of Object.keys(value)) {
         if (!key.isWellFormed()) throw new SyntaxError('Malformed hook key');
@@ -181,7 +185,7 @@ async function runHook(adapter, deps) {
   let input;
   try {
     input = parseUniqueEnvelope(inputText, { nested: true });
-    assertWellFormedHookStrings(input);
+    assertRepresentableHookValues(input);
   } catch {
     throw new Error('NOFAX_HOOK_INVALID_JSON');
   }
