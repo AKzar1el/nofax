@@ -37,7 +37,7 @@ export async function handleGeminiHook(input, {
     }
   }
   if (input.hook_event_name !== 'BeforeTool') throw new Error('NOFAX_GEMINI_EVENT');
-  if (typeof input.tool_name !== 'string' || !input.tool_name) throw new Error('NOFAX_GEMINI_TOOL');
+  if (typeof input.tool_name !== 'string' || !input.tool_name.trim() || !input.tool_name.isWellFormed()) throw new Error('NOFAX_GEMINI_TOOL');
 
   try {
     const result = await requestApprovalImpl({
