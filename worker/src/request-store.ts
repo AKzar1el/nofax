@@ -85,8 +85,11 @@ function validateTimestamp(value: unknown, name: string): number {
 
 function validateAllowed(value: unknown): string[] {
   if (!Array.isArray(value) || value.length < 1 || value.length > 3) throw new Error("NOFAX_REQUEST_ALLOWED_INVALID");
-  // Array.from visits sparse slots instead of serializing them later as null.
-  const allowed = Array.from(value, (item) => {
+  // Match local storage: persist only bounded, own indexed decisions, not
+  // inherited slots or values supplied by a caller-controlled iterator.
+  const allowed = Array.from({ length: value.length }, (_, index) => {
+    if (!Object.hasOwn(value, index)) throw new Error("NOFAX_REQUEST_ALLOWED_INVALID");
+    const item = value[index];
     if (typeof item !== "string" || !item.trim() || item.length > 80 || !isWellFormedText(item)) {
       throw new Error("NOFAX_REQUEST_ALLOWED_INVALID");
     }
