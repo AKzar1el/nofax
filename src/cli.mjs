@@ -184,7 +184,7 @@ async function runHook(adapter, deps) {
   const inputText = await readStdin(deps.stdinText, deps.stdinStream);
   let input;
   try {
-    input = parseUniqueEnvelope(inputText, { nested: true });
+    input = parseUniqueEnvelope(inputText, { nested: true, preserveNumbers: true });
     assertRepresentableHookValues(input);
   } catch {
     throw new Error('NOFAX_HOOK_INVALID_JSON');
