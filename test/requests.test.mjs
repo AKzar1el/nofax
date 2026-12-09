@@ -78,6 +78,41 @@ test('duplicate terminal decisions cannot replace an earlier denial or fall back
   assert.equal(await readFile(path, 'utf8'), duplicate);
 });
 
+test('durable request and terminal versions must not round to the supported version', async (t) => {
+  const root = await home(t);
+  await savePendingRequest({ home: root, request: pending });
+  const path = join(root, 'requests', `${pending.requestId}.json`);
+  const terminalPath = join(root, 'requests', `${pending.requestId}.terminal.json`);
+  const resolved = { ...pending, status: 'resolved', resolvedAt: '2026-09-09T18:01:00.000Z', decision: 'deny' };
+  const withVersion = (record, literal) => JSON.stringify(record).replace('"version":1', `"version":${literal}`);
+  for (const literal of ['1.0000000000000001', '0.99999999999999999', '10000000000000001e-16']) {
+    const saved = withVersion(pending, literal);
+    await writeFile(path, saved, 'utf8');
+    await assert.rejects(loadRequest({ home: root, requestId: pending.requestId }), /NOFAX_REQUEST_INVALID_JSON/);
+    await assert.rejects(listPendingRequests({ home: root }), /NOFAX_REQUEST_INVALID_JSON/);
+    await assert.rejects(discardPendingRequest({ home: root, requestId: pending.requestId }), /NOFAX_REQUEST_INVALID_JSON/);
+    await assert.rejects(resolveRequest({ home: root, requestId: pending.requestId, response: { decision: 'allow' } }), /NOFAX_REQUEST_INVALID_JSON/);
+    assert.equal(await readFile(path, 'utf8'), saved);
+    await writeFile(path, JSON.stringify(pending), 'utf8');
+    const terminal = withVersion(resolved, literal);
+    await writeFile(terminalPath, terminal, 'utf8');
+    await assert.rejects(loadRequest({ home: root, requestId: pending.requestId }), /NOFAX_REQUEST_TERMINAL_INVALID_JSON/);
+    await assert.rejects(savePendingRequest({ home: root, request: pending }), /NOFAX_REQUEST_TERMINAL_INVALID_JSON/);
+    await assert.rejects(discardPendingRequest({ home: root, requestId: pending.requestId }), /NOFAX_REQUEST_TERMINAL_INVALID_JSON/);
+    await assert.rejects(resolveRequest({ home: root, requestId: pending.requestId, response: { decision: 'allow' } }), /NOFAX_REQUEST_TERMINAL_INVALID_JSON/);
+    assert.equal(await readFile(terminalPath, 'utf8'), terminal);
+    await unlink(terminalPath);
+  }
+  for (const literal of ['1.0', '10e-1']) {
+    const saved = withVersion(pending, literal);
+    await writeFile(path, saved.slice(0, -1) + ',"metadata":{"version":1.0000000000000001}}', 'utf8');
+    assert.deepEqual(await loadRequest({ home: root, requestId: pending.requestId }), pending);
+    await writeFile(terminalPath, withVersion(resolved, literal), 'utf8');
+    assert.deepEqual(await loadRequest({ home: root, requestId: pending.requestId }), resolved);
+    await unlink(terminalPath);
+  }
+});
+
 test('nested metadata keys do not collide with request envelope keys', async (t) => {
   const root = await home(t);
   await savePendingRequest({ home: root, request: pending });

@@ -178,6 +178,27 @@ test('duplicate config envelope keys cannot silently change the notification des
   assert.deepEqual(await loadConfig({ home }), recovered);
 });
 
+test('saved config requires an exact version without rounding', async (t) => {
+  const home = await mkdtemp(join(tmpdir(), 'nofax-config-exact-version-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const original = await initConfig({ home, server: 'https://private.example.invalid' });
+  const path = join(home, 'config.json');
+  const encoded = JSON.stringify(original);
+  for (const literal of ['1.0000000000000001', '0.99999999999999999', '10000000000000001e-16']) {
+    const saved = encoded.replace('"version":1', `"version":${literal}`);
+    await writeFile(path, saved, 'utf8');
+    await assert.rejects(loadConfig({ home }), /NOFAX_CONFIG_INVALID_JSON/);
+    await assert.rejects(initConfig({ home }), /NOFAX_CONFIG_INVALID_JSON/);
+    await assert.rejects(initConfig({ home, force: true }), /NOFAX_SERVER_REQUIRES_EXPLICIT_REPLACEMENT/);
+    assert.equal(await readFile(path, 'utf8'), saved);
+  }
+  for (const literal of ['1.0', '10e-1']) {
+    const saved = encoded.replace('"version":1', `"version":${literal}`);
+    await writeFile(path, saved.slice(0, -1) + ',"metadata":{"version":1.0000000000000001}}', 'utf8');
+    assert.deepEqual(await loadConfig({ home }), original);
+  }
+});
+
 test('nested config metadata does not collide with envelope keys', async (t) => {
   const home = await mkdtemp(join(tmpdir(), 'nofax-config-nested-'));
   t.after(() => rm(home, { recursive: true, force: true }));

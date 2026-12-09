@@ -39,7 +39,7 @@ async function readConfigJson(path) {
     } catch {
       throw new Error('NOFAX_CONFIG_INVALID_UTF8');
     }
-    return parseUniqueEnvelope(json);
+    return parseUniqueEnvelope(json, { preserveTopLevelNumbers: ['version'] });
   } finally {
     await file.close();
   }
