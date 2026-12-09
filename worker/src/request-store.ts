@@ -325,10 +325,8 @@ export class NofaxRequestStore extends DurableObject<Env> {
       const trimmed = input.text.trim();
       // Reject lone UTF-16 surrogates before writing a terminal human decision.
       if (!isWellFormedText(trimmed)) throw new Error("NOFAX_REQUEST_TEXT_INVALID");
-      const last = trimmed.charCodeAt(1_999);
-      // Do not split a supplementary Unicode character across the UTF-16 limit.
-      const end = trimmed.length > 2_000 && last >= 0xd800 && last <= 0xdbff ? 1_999 : 2_000;
-      text = trimmed.slice(0, end);
+      // Preserve whole graphemes and make truncation visible, as in local mode.
+      text = boundText(trimmed, 2_000, "REQUEST_TEXT");
     }
 
     // A corrected-backward clock must not persist a terminal event before
