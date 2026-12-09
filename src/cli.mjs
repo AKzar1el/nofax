@@ -31,7 +31,9 @@ function safeDiagnostic(error) {
   let length = 0;
   for (const character of redactDiagnosticSecrets(String(error?.message ?? error))) {
     const point = character.codePointAt(0);
-    const rendered = DIAGNOSTIC_CONTROLS.test(character)
+    // Lone UTF-16 surrogates would otherwise be replaced by the UTF-8 output
+    // stream. Escape them without changing valid supplementary characters.
+    const rendered = DIAGNOSTIC_CONTROLS.test(character) || (point >= 0xd800 && point <= 0xdfff)
       ? (point <= 0xffff ? '\\u' + point.toString(16).padStart(4, '0') : '\\u{' + point.toString(16) + '}')
       : character;
     if (length + rendered.length > MAX_DIAGNOSTIC_CHARS) {
