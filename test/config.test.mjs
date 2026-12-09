@@ -18,6 +18,27 @@ test('initConfig creates and reuses a random phone topic', async (t) => {
   assert.deepEqual(disk, first);
 });
 
+test('initConfig rejects oversized serialized configs before creating or replacing files', async (t) => {
+  const home = await mkdtemp(join(tmpdir(), 'nofax-config-write-limit-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const server = `https://${'a'.repeat(64 * 1024)}.invalid`;
+  let created = 0;
+  const onCreated = () => { created += 1; };
+
+  await assert.rejects(initConfig({ home, server, onCreated }), /NOFAX_CONFIG_TOO_LARGE/);
+  assert.deepEqual(await readdir(home), []);
+  assert.equal(created, 0);
+
+  const original = await initConfig({ home, server: 'https://private.example.invalid' });
+  const path = join(home, 'config.json');
+  const before = await readFile(path, 'utf8');
+  await assert.rejects(initConfig({ home, server, force: true, onCreated }), /NOFAX_CONFIG_TOO_LARGE/);
+  assert.equal(await readFile(path, 'utf8'), before);
+  assert.deepEqual(await loadConfig({ home }), original);
+  assert.deepEqual(await readdir(home), ['config.json']);
+  assert.equal(created, 0);
+});
+
 test('simultaneous first-time initializations return the same durable phone topic', async (t) => {
   const home = await mkdtemp(join(tmpdir(), 'nofax-config-race-'));
   t.after(() => rm(home, { recursive: true, force: true }));
