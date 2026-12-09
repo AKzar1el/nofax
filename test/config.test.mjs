@@ -199,6 +199,30 @@ test('saved config requires an exact version without rounding', async (t) => {
   }
 });
 
+test('saved timeout must be numerically exact without discarding recoverable transport settings', async (t) => {
+  const home = await mkdtemp(join(tmpdir(), 'nofax-config-exact-timeout-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const original = await initConfig({ home, server: 'https://private.example.invalid', timeoutSeconds: 725 });
+  const path = join(home, 'config.json');
+  const encoded = JSON.stringify(original);
+  for (const literal of ['4.9999999999999999', '725.00000000000001', '3600.0000000000001', '1e309']) {
+    const saved = encoded.replace('"timeoutSeconds":725', `"timeoutSeconds":${literal}`);
+    await writeFile(path, saved, 'utf8');
+    await assert.rejects(loadConfig({ home }), /NOFAX_TIMEOUT_INVALID/);
+    await assert.rejects(initConfig({ home }), /NOFAX_TIMEOUT_INVALID/);
+    assert.equal(await readFile(path, 'utf8'), saved);
+    const recovered = await initConfig({ home, force: true });
+    assert.equal(recovered.server, original.server);
+    assert.equal(recovered.timeoutSeconds, 300);
+    assert.notEqual(recovered.topic, original.topic);
+  }
+  for (const literal of ['725.0', '7250e-1']) {
+    const saved = encoded.replace('"timeoutSeconds":725', `"timeoutSeconds":${literal}`);
+    await writeFile(path, saved.slice(0, -1) + ',"metadata":{"timeoutSeconds":725.00000000000001}}', 'utf8');
+    assert.deepEqual(await loadConfig({ home }), original);
+  }
+});
+
 test('nested config metadata does not collide with envelope keys', async (t) => {
   const home = await mkdtemp(join(tmpdir(), 'nofax-config-nested-'));
   t.after(() => rm(home, { recursive: true, force: true }));
