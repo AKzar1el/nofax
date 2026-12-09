@@ -12,12 +12,13 @@ function canonicalDecimal(literal) {
   return `${negative ? '-' : ''}${digits.slice(start, end)}e${scale}`;
 }
 
-function scanEnvelope(message, { nested = false, preserveNumbers = false } = {}) {
+function scanEnvelope(message, { nested = false, preserveNumbers = false, preserveTopLevelNumbers = [] } = {}) {
   // The caller has already validated JSON syntax. By default scan only
   // envelope keys; hook input also binds the nested tool arguments.
   // Decode escapes so different spellings cannot conceal the same key.
   // Walk each string once to avoid regex backtracking on untrusted input.
   const frames = [];
+  let topLevelKey;
   const numberPattern = /-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?/y;
   for (let index = 0; index < message.length; index += 1) {
     const token = message[index];
@@ -35,7 +36,9 @@ function scanEnvelope(message, { nested = false, preserveNumbers = false } = {})
       const key = JSON.parse(message.slice(start, index + 1));
       if (keys.has(key)) return true;
       keys.add(key);
-    } else if (preserveNumbers && (token === '-' || (token >= '0' && token <= '9'))) {
+      if (frames.length === 1) topLevelKey = key;
+    } else if ((token === '-' || (token >= '0' && token <= '9')) &&
+        (preserveNumbers || (frames.length === 1 && preserveTopLevelNumbers.includes(topLevelKey)))) {
       // Compare decimal values, not spelling: 1.0 and 1e0 are equivalent,
       // but rounded integers, underflow and negative zero change on display.
       numberPattern.lastIndex = index;
