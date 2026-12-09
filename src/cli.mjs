@@ -6,7 +6,7 @@ import { handleClaudePermissionRequest } from './adapters/claude.mjs';
 import { handleCodexPermissionRequest } from './adapters/codex.mjs';
 import { handleGeminiHook } from './adapters/gemini.mjs';
 import { redactDiagnosticSecrets } from './protocol.mjs';
-import { parseUniqueEnvelope } from './json-envelope.mjs';
+import { isExactDecimalNumber, parseUniqueEnvelope } from './json-envelope.mjs';
 
 const HELP = `nofax - remote approvals and notifications for coding agents\n\nUsage:\n  nofax --version\n  nofax init [--server URL] [--topic TOPIC] [--timeout SECONDS] [--force]\n  nofax doctor\n  nofax test\n  nofax pending [--limit N]\n  nofax notify [--title TITLE] MESSAGE...\n  nofax approve [--title TITLE] MESSAGE...\n  nofax refine [--title TITLE] MESSAGE...\n  nofax mcp\n  nofax config [--show-topic]\n  nofax hook claude\n  nofax hook codex\n  nofax hook gemini\n\nEnvironment:\n  NOFAX_HOME   Override ~/.nofax\n`;
 
@@ -94,6 +94,16 @@ function parseArgs(args, allowedFlags = []) {
 
 function rejectUnexpectedArgs(positionals) {
   if (positionals.length > 0) throw new Error('NOFAX_UNEXPECTED_ARGUMENT');
+}
+
+function parseIntegerFlag(value) {
+  const text = value.trim();
+  const number = Number(text);
+  if (!text || !Number.isInteger(number)) return NaN;
+  // Radix-prefixed integers are exact within the small accepted flag ranges.
+  // Decimal fractions/exponents must not round into an otherwise valid integer.
+  if (/^0[xob]/i.test(text)) return number;
+  return isExactDecimalNumber(text.replace(/^\+/, ''), number) ? number : NaN;
 }
 
 function decodeHookBytes(bytes) {
@@ -277,7 +287,7 @@ export async function runCli(args, overrides = {}) {
     if (command === 'init') {
       const { flags, positionals } = parseArgs(args.slice(1), ['--server', '--topic', '--timeout', '--force']);
       rejectUnexpectedArgs(positionals);
-      const timeoutSeconds = flags.timeout === undefined ? undefined : Number(flags.timeout);
+      const timeoutSeconds = flags.timeout === undefined ? undefined : parseIntegerFlag(flags.timeout);
       let created = false;
       const config = await deps.initConfigImpl({
         env: deps.env,
@@ -350,7 +360,7 @@ export async function runCli(args, overrides = {}) {
     if (command === 'pending') {
       const { flags, positionals } = parseArgs(args.slice(1), ['--limit']);
       rejectUnexpectedArgs(positionals);
-      const limit = flags.limit === undefined ? 20 : Number(flags.limit);
+      const limit = flags.limit === undefined ? 20 : parseIntegerFlag(flags.limit);
       if (!Number.isInteger(limit) || limit < 1 || limit > 100) {
         throw new Error('NOFAX_REQUEST_LIMIT_INVALID');
       }
