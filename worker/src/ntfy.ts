@@ -103,9 +103,9 @@ function serverUrl(env: Env): string {
   const raw = env.NTFY_SERVER ?? "https://ntfy.sh";
   let url: URL;
   try {
-    // WHATWG URL parsing removes embedded CR/LF/TAB; do not let a concealed
-    // authority character redirect notification topics to another hostname.
-    if (typeof raw !== "string" || /[\x00-\x1f\x7f]/.test(raw)) throw new Error("invalid server");
+    // URL parsing removes controls and some default-ignorable Unicode
+    // characters; do not let a concealed authority disguise the destination.
+    if (typeof raw !== "string" || /[\x00-\x1f\x7f\p{Default_Ignorable_Code_Point}]/u.test(raw)) throw new Error("invalid server");
     url = new URL(raw.trim());
   } catch {
     throw new Error("NOFAX_NTFY_SERVER_INVALID");
@@ -116,8 +116,8 @@ function serverUrl(env: Env): string {
       (url.pathname && url.pathname !== "/") || url.search || url.hash) {
     throw new Error("NOFAX_NTFY_SERVER_INVALID");
   }
-  // Match the CLI's raw-origin check: URL parsing can erase non-origin syntax.
-  if (!/^https:\/\/[^/\\?#@]+\/?$/i.test(raw.trim())) {
+  // Match the CLI's raw-origin check, including percent-encoded host syntax.
+  if (!/^https:\/\/[^/\\?#@%]+\/?$/i.test(raw.trim())) {
     throw new Error("NOFAX_NTFY_SERVER_INVALID");
   }
   return url.origin;

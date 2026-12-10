@@ -69,6 +69,21 @@ test('parseResponseMessage fails closed on malformed decision authority', () => 
   assert.deepEqual(parseResponseMessage(message, { requestId: 'nfx_test', allowed: ['allow', 'deny'] }), { decision: 'allow' });
 });
 
+test('parseResponseMessage rejects accessor-backed decision slots without reading them', () => {
+  const message = JSON.stringify({ v: 1, requestId: 'nfx_test', decision: 'allow' });
+  let reads = 0;
+  const getter = () => { reads += 1; return 'allow'; };
+  const own = new Array(1);
+  Object.defineProperty(own, 0, { get: getter });
+  const inherited = new Array(1);
+  Object.setPrototypeOf(inherited, Object.create(Array.prototype, { 0: { get: getter } }));
+  for (const allowed of [own, inherited]) {
+    assert.equal(parseResponseMessage(message, { requestId: 'nfx_test', allowed }), null);
+  }
+  assert.equal(reads, 0);
+  assert.deepEqual(parseResponseMessage(message, { requestId: 'nfx_test', allowed: ['allow'] }), { decision: 'allow' });
+});
+
 test('parseResponseMessage accepts refinement text', () => {
   const result = parseResponseMessage(JSON.stringify({ v: 1, requestId: 'nfx_test', decision: 'refine', text: '  make it shorter  ' }), {
     requestId: 'nfx_test', allowed: ['refine']

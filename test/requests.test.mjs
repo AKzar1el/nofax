@@ -29,6 +29,20 @@ test('pending requests persist and reload without losing the response topic', as
   assert.equal(stored.responseTopic, pending.responseTopic);
 });
 
+test('pending requests reject accessor-backed decision slots without persisting them', async (t) => {
+  const root = await home(t);
+  let reads = 0;
+  const allowed = ['allow', 'deny'];
+  Object.defineProperty(allowed, 0, { get() { reads += 1; return 'allow'; } });
+  await assert.rejects(
+    savePendingRequest({ home: root, request: { ...pending, allowed } }),
+    /NOFAX_REQUEST_ALLOWED_INVALID/
+  );
+  assert.equal(reads, 0);
+  await assert.rejects(loadRequest({ home: root, requestId: pending.requestId }), /NOFAX_REQUEST_NOT_FOUND/);
+  assert.deepEqual(await savePendingRequest({ home: root, request: pending }), pending);
+});
+
 test('pending records reject embedded terminal decisions and private response text', async (t) => {
   const root = await home(t);
   const terminalFields = {
@@ -228,6 +242,36 @@ test('oversized terminal claims cannot be ignored or replaced by a pending recor
   await assert.rejects(discardPendingRequest({ home: root, requestId: pending.requestId }), /NOFAX_REQUEST_TERMINAL_TOO_LARGE/);
 });
 
+test('oversized new pending records are rejected before creating an unreadable record', async (t) => {
+  const root = await home(t);
+  const createdAt = '\u00a0'.repeat(35_000) + '2026-09-09 18:00:00Z';
+  assert.ok(Number.isFinite(Date.parse(createdAt)));
+  const request = { ...pending, createdAt };
+  assert.ok(JSON.stringify(request).length < 64 * 1024);
+  await assert.rejects(savePendingRequest({ home: root, request }), /NOFAX_REQUEST_TOO_LARGE/);
+  await assert.rejects(loadRequest({ home: root, requestId: pending.requestId }), /NOFAX_REQUEST_NOT_FOUND/);
+  assert.deepEqual(await savePendingRequest({ home: root, request: pending }), pending);
+  assert.deepEqual(await loadRequest({ home: root, requestId: pending.requestId }), pending);
+});
+
+test('oversized terminal writes leave the pending record recoverable and accept the byte limit', async (t) => {
+  const root = await home(t);
+  await savePendingRequest({ home: root, request: pending });
+  const resolvedAt = '2026-09-09 18:01:00Z';
+  const terminal = { ...pending, status: 'resolved', resolvedAt, decision: 'deny' };
+  const padding = 64 * 1024 - Buffer.byteLength(JSON.stringify(terminal, null, 2) + '\n');
+  const atLimit = ' '.repeat(padding) + resolvedAt;
+  await assert.rejects(resolveRequest({
+    home: root, requestId: pending.requestId, response: { decision: 'deny' }, resolvedAt: ' ' + atLimit
+  }), /NOFAX_REQUEST_TERMINAL_TOO_LARGE/);
+  assert.deepEqual(await loadRequest({ home: root, requestId: pending.requestId }), pending);
+  assert.deepEqual(await resolveRequest({
+    home: root, requestId: pending.requestId, response: { decision: 'deny' }, resolvedAt: atLimit
+  }), { ...terminal, resolvedAt: atLimit });
+  assert.equal((await readFile(join(root, 'requests', `${pending.requestId}.terminal.json`))).byteLength, 64 * 1024);
+  assert.deepEqual(await loadRequest({ home: root, requestId: pending.requestId }), { ...terminal, resolvedAt: atLimit });
+});
+
 test('malformed UTF-8 in a pending record fails closed for read, list, and discard', async (t) => {
   const root = await home(t);
   await savePendingRequest({ home: root, request: pending });
@@ -375,7 +419,11 @@ test('legacy resolved projection dated before creation is rejected', async (t) =
 
 test('ISO request creation rejects impossible calendar days instead of normalizing them', async (t) => {
   const root = await home(t);
-  const invalidDays = ['2026-02-30T18:00:00.000Z', '2026-04-31T18:00:00.000Z'];
+  const invalidDays = [
+    '2026-02-30T18:00:00.000Z', '2026-04-31T18:00:00.000Z',
+    '2026-02-30t18:00:00z', '2026-04-31 18:00:00Z',
+    '+002026-02-30T18:00:00Z', ' 2026-02-30 '
+  ];
   for (const createdAt of invalidDays) {
     await assert.rejects(
       savePendingRequest({ home: root, request: { ...pending, createdAt } }),
@@ -393,11 +441,13 @@ test('ISO request creation rejects impossible calendar days instead of normalizi
 test('ISO terminal dates reject calendar overflow but accept a genuine leap day', async (t) => {
   const root = await home(t);
   await savePendingRequest({ home: root, request: pending });
-  await assert.rejects(
-    resolveRequest({ home: root, requestId: pending.requestId, response: { decision: 'deny' }, resolvedAt: '2026-09-31T18:01:00.000Z' }),
-    /NOFAX_REQUEST_RESOLVED_AT_INVALID/
-  );
-  assert.equal((await loadRequest({ home: root, requestId: pending.requestId })).status, 'pending');
+  for (const resolvedAt of ['2026-09-31T18:01:00.000Z', '2026-09-31t18:01:00z', '2026-09-31 18:01:00Z', '+002026-09-31T18:01:00Z']) {
+    await assert.rejects(
+      resolveRequest({ home: root, requestId: pending.requestId, response: { decision: 'deny' }, resolvedAt }),
+      /NOFAX_REQUEST_RESOLVED_AT_INVALID/
+    );
+    assert.equal((await loadRequest({ home: root, requestId: pending.requestId })).status, 'pending');
+  }
 
   const leapRoot = await home(t);
   const leapRequest = { ...pending, createdAt: '2024-02-28T18:00:00.000Z' };
@@ -406,6 +456,18 @@ test('ISO terminal dates reject calendar overflow but accept a genuine leap day'
     home: leapRoot, requestId: pending.requestId, response: { decision: 'deny' }, resolvedAt: '2024-02-29T18:01:00.000Z'
   });
   assert.equal(resolved.decision, 'deny');
+});
+
+test('valid calendar variants and legacy timestamp formats remain readable', async (t) => {
+  for (const createdAt of [
+    '2024-02-29t18:00:00z', '2024-02-29 18:00:00Z', '+002024-02-29T18:00:00Z',
+    ' 2024-02-29 ', 'Thu, 29 Feb 2024 18:00:00 GMT'
+  ]) {
+    const root = await home(t);
+    const request = { ...pending, createdAt };
+    await savePendingRequest({ home: root, request });
+    assert.deepEqual(await loadRequest({ home: root, requestId: pending.requestId }), request);
+  }
 });
 
 test('discardPendingRequest removes only unresolved pending state', async (t) => {

@@ -101,6 +101,94 @@ test('adapters reject the wrong hook event type', async () => {
   await assert.rejects(() => handleCodexPermissionRequest({ ...codexInput, hook_event_name: 'Stop' }, { config }), /NOFAX_CODEX_EVENT/);
 });
 
+test('permission adapters require an own data-property decision in the approval result', async () => {
+  const cases = [
+    [handleClaudePermissionRequest, claudeInput, null],
+    [handleCodexPermissionRequest, codexInput, null],
+    [handleGeminiHook, { ...codexInput, hook_event_name: 'BeforeTool' }, { decision: 'ask' }]
+  ];
+  let getterReads = 0;
+  for (const [handler, input, fallback] of cases) {
+    for (const decision of ['allow', 'deny']) {
+      const accessor = Object.defineProperty({}, 'decision', {
+        get() { getterReads += 1; return decision; }
+      });
+      const invalid = [Object.create({ decision }), accessor, Object.assign([], { decision })];
+      for (const result of invalid) {
+        assert.deepEqual(await handler(input, {
+          config,
+          requestApprovalImpl: async () => result
+        }), fallback);
+      }
+      const explicit = Object.assign(Object.create(null), { decision });
+      const result = await handler(input, { config, requestApprovalImpl: async () => explicit });
+      assert.equal(result.hookSpecificOutput?.decision.behavior ?? result.decision, decision);
+    }
+  }
+  assert.equal(getterReads, 0);
+});
+
+test('permission adapters reject blank or malformed tool names without requesting approval', async () => {
+  const cases = [
+    [handleClaudePermissionRequest, claudeInput, /NOFAX_CLAUDE_TOOL/],
+    [handleCodexPermissionRequest, codexInput, /NOFAX_CODEX_TOOL/],
+    [handleGeminiHook, { hook_event_name: 'BeforeTool' }, /NOFAX_GEMINI_TOOL/]
+  ];
+  let approvals = 0;
+  for (const [handler, input, error] of cases) {
+    for (const tool_name of ['', ' \t\r\n', '\u00a0\u3000', '\ud800']) {
+      await assert.rejects(() => handler({ ...input, tool_name }, {
+        config,
+        requestApprovalImpl: async () => { approvals += 1; return { decision: 'allow' }; }
+      }), error);
+    }
+  }
+  assert.equal(approvals, 0);
+});
+
+test('permission adapters reject inherited or accessor-backed approval context without reading getters', async () => {
+  const cases = [
+    [handleClaudePermissionRequest, claudeInput, 'CLAUDE'],
+    [handleCodexPermissionRequest, codexInput, 'CODEX'],
+    [handleGeminiHook, { ...codexInput, hook_event_name: 'BeforeTool' }, 'GEMINI']
+  ];
+  let getterReads = 0;
+  let approvals = 0;
+  const options = { config, requestApprovalImpl: async () => { approvals += 1; return { decision: 'allow' }; } };
+  for (const [handler, input, adapter] of cases) {
+    for (const [field, suffix] of [['hook_event_name', 'EVENT'], ['tool_name', 'TOOL'], ['cwd', 'CONTEXT'], ['tool_input', 'CONTEXT']]) {
+      const inherited = { ...input };
+      delete inherited[field];
+      Object.setPrototypeOf(inherited, { [field]: input[field] });
+      const accessor = { ...input };
+      Object.defineProperty(accessor, field, { get() { getterReads += 1; return input[field]; } });
+      const error = new RegExp(`NOFAX_${adapter}_${suffix}`);
+      await assert.rejects(() => handler(inherited, options), error);
+      await assert.rejects(() => handler(accessor, options), error);
+    }
+  }
+  assert.equal(getterReads, 0);
+  assert.equal(approvals, 0);
+});
+
+test('permission adapters accept own data fields on null-prototype hook envelopes', async () => {
+  const cases = [
+    [handleClaudePermissionRequest, claudeInput],
+    [handleCodexPermissionRequest, codexInput],
+    [handleGeminiHook, { ...codexInput, hook_event_name: 'BeforeTool' }]
+  ];
+  for (const [handler, input] of cases) {
+    const seen = [];
+    await handler(Object.assign(Object.create(null), input), {
+      config,
+      requestApprovalImpl: async (request) => { seen.push(request); return { decision: 'deny' }; }
+    });
+    assert.equal(seen.length, 1);
+    assert.match(seen[0].message, /Tool: Bash/);
+    assert.match(seen[0].message, /npm test/);
+  }
+});
+
 test('Gemini adapter forwards Notification events without pretending to approve them', async () => {
   const sent = [];
   const result = await handleGeminiNotification({
@@ -131,6 +219,37 @@ test('Gemini Notification transport failure remains advisory', async () => {
   });
   assert.deepEqual(result, {});
   assert.deepEqual(errors, ['offline']);
+});
+
+test('Gemini notifications reject inherited and accessor-backed context without invoking getters', async () => {
+  const input = { hook_event_name: 'Notification', notification_type: 'ToolPermission', message: 'Review', details: { note: 'context' } };
+  let getterReads = 0;
+  let sends = 0;
+  const errors = [];
+  const options = { config, sendNotificationImpl: async () => { sends += 1; }, onError: error => errors.push(error.message) };
+  for (const field of ['notification_type', 'message', 'details']) {
+    const inherited = { ...input };
+    delete inherited[field];
+    Object.setPrototypeOf(inherited, { [field]: input[field] });
+    const accessor = { ...input };
+    Object.defineProperty(accessor, field, { get() { getterReads += 1; return input[field]; } });
+    for (const malformed of [inherited, accessor]) {
+      await assert.rejects(() => handleGeminiNotification(malformed, options), /NOFAX_GEMINI_NOTIFICATION_CONTEXT/);
+      assert.deepEqual(await handleGeminiHook(malformed, options), {});
+    }
+  }
+  assert.equal(getterReads, 0);
+  assert.equal(sends, 0);
+  assert.deepEqual(errors, Array(6).fill('NOFAX_GEMINI_NOTIFICATION_CONTEXT'));
+});
+
+test('Gemini notifications preserve defaults for absent optional fields on null-prototype envelopes', async () => {
+  const sent = [];
+  const input = Object.assign(Object.create(null), { hook_event_name: 'Notification' });
+  assert.deepEqual(await handleGeminiNotification(input, { config, sendNotificationImpl: async request => sent.push(request) }), {});
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].title, 'Gemini CLI: Notification');
+  assert.match(sent[0].message, /Gemini CLI needs attention/);
 });
 test('Gemini BeforeTool adapter maps explicit remote allow and deny decisions', async () => {
   const input = {

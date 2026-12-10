@@ -260,7 +260,21 @@ test('pending defaults to twenty and rejects invalid limits before scanning', as
   assert.equal(stderr.read(), '');
   assert.equal(calls, 1);
 
-  for (const value of ['0', '101', '1.5', 'NaN']) {
+  for (const value of ['10', '1e1', '010', '+10.0', '0xa']) {
+    const out = capture();
+    const err = capture();
+    assert.equal(await runCli(['pending', '--limit', value], {
+      stdout: out, stderr: err,
+      listPendingRequestsImpl: async ({ limit }) => {
+        assert.equal(limit, 10);
+        return [];
+      }
+    }), 0);
+    assert.deepEqual(JSON.parse(out.read()), { requests: [] });
+    assert.equal(err.read(), '');
+  }
+
+  for (const value of ['0', '101', '1.5', 'NaN', '1.00000000000000001', '100.000000000000001', '9.9999999999999999e0']) {
     const out = capture();
     const err = capture();
     assert.equal(await runCli(['pending', '--limit', value], {
@@ -416,6 +430,27 @@ test('concurrent initializers disclose only the winning new subscription topic',
       assert.match(stdout, /already initialized/);
       assert.match(stdout, /config --show-topic/);
     }
+  }
+});
+
+test('init rejects rounded fractional timeouts without replacing saved configuration', async (t) => {
+  const home = await mkdtemp(join(tmpdir(), 'nofax-cli-exact-timeout-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const env = { NOFAX_HOME: home };
+  assert.equal(await runCli(['init', '--timeout', '7.25e2'], {
+    env, stdout: capture(), stderr: capture()
+  }), 0);
+  const path = join(home, 'config.json');
+  const original = await readFile(path, 'utf8');
+  assert.equal((await loadConfig({ home })).timeoutSeconds, 725);
+
+  for (const value of ['5.00000000000000001', '4.99999999999999999', '3600.0000000000001']) {
+    const stdout = capture();
+    const stderr = capture();
+    assert.equal(await runCli(['init', '--force', '--timeout', value], { env, stdout, stderr }), 1);
+    assert.equal(stdout.read(), '');
+    assert.match(stderr.read(), /NOFAX_TIMEOUT_INVALID/);
+    assert.equal(await readFile(path, 'utf8'), original);
   }
 });
 
@@ -627,6 +662,31 @@ test('CLI diagnostics expose invisible Unicode that can disguise approval words'
   assert.equal(code, 1);
   assert.equal(stdout.read(), '');
   assert.equal(stderr.read(), 'nofax: A\\u200blow D\\u200deny \\u00ad\\u2060\\ufeff\n');
+});
+
+test('CLI and hook diagnostics preserve malformed UTF-16 as visible escapes', async () => {
+  const diagnostic = 'A\ud800llow D\udc00eny \u{1f600}';
+  const expected = 'nofax: A\\ud800llow D\\udc00eny \u{1f600}\n';
+  for (const hook of [false, true]) {
+    const stdout = capture();
+    const stderr = capture();
+    const code = await runCli(hook ? ['hook', 'claude'] : ['notify', 'Synthetic'], {
+      stdout,
+      stderr,
+      loadConfigImpl: async () => ({}),
+      ...(hook ? {
+        stdinText: JSON.stringify({ hook_event_name: 'PermissionRequest', tool_name: 'Bash', tool_input: {} }),
+        requestApprovalImpl: async () => { throw new Error(diagnostic); }
+      } : {
+        sendNotificationImpl: async () => { throw new Error(diagnostic); }
+      })
+    });
+    assert.equal(code, hook ? 0 : 1);
+    assert.equal(stdout.read(), '');
+    assert.equal(stderr.read().split('\n')[0] + '\n', expected);
+    assert.ok(stderr.read().isWellFormed());
+    if (hook) assert.match(stderr.read(), /native approval/i);
+  }
 });
 
 test('CLI diagnostics escape blank filler and formatting marks used to spoof decision words', async () => {
@@ -908,6 +968,29 @@ test('non-object hook JSON falls back before configuration or remote effects', a
       assert.equal(code, 0, adapter);
       assert.equal(effects, 0, `${adapter} must reject non-object hook JSON: ${stdinText}`);
       assert.match(stderr.read(), /NOFAX_HOOK_INVALID_JSON/);
+      assert.equal(stdout.read(), adapter === 'gemini' ? '{"decision":"ask"}\n' : '');
+    }
+  }
+});
+
+test('blank tool names leave all CLI permission hooks on native approval', async () => {
+  for (const adapter of ['claude', 'codex', 'gemini']) {
+    for (const tool_name of [' \t\r\n', '\u00a0\u3000']) {
+      const stdout = capture();
+      const stderr = capture();
+      let approvals = 0;
+      const code = await runCli(['hook', adapter], {
+        stdinText: JSON.stringify({
+          hook_event_name: adapter === 'gemini' ? 'BeforeTool' : 'PermissionRequest',
+          tool_name, tool_input: { command: 'npm test' }
+        }),
+        stdout, stderr,
+        loadConfigImpl: async () => ({}),
+        requestApprovalImpl: async () => { approvals += 1; return { decision: 'allow' }; }
+      });
+      assert.equal(code, 0, adapter);
+      assert.equal(approvals, 0, `${adapter} must not request approval for a blank tool name`);
+      assert.match(stderr.read(), new RegExp(`NOFAX_${adapter.toUpperCase()}_TOOL`));
       assert.equal(stdout.read(), adapter === 'gemini' ? '{"decision":"ask"}\n' : '');
     }
   }

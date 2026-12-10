@@ -18,6 +18,27 @@ test('initConfig creates and reuses a random phone topic', async (t) => {
   assert.deepEqual(disk, first);
 });
 
+test('initConfig rejects oversized serialized configs before creating or replacing files', async (t) => {
+  const home = await mkdtemp(join(tmpdir(), 'nofax-config-write-limit-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const server = `https://${'a'.repeat(64 * 1024)}.invalid`;
+  let created = 0;
+  const onCreated = () => { created += 1; };
+
+  await assert.rejects(initConfig({ home, server, onCreated }), /NOFAX_CONFIG_TOO_LARGE/);
+  assert.deepEqual(await readdir(home), []);
+  assert.equal(created, 0);
+
+  const original = await initConfig({ home, server: 'https://private.example.invalid' });
+  const path = join(home, 'config.json');
+  const before = await readFile(path, 'utf8');
+  await assert.rejects(initConfig({ home, server, force: true, onCreated }), /NOFAX_CONFIG_TOO_LARGE/);
+  assert.equal(await readFile(path, 'utf8'), before);
+  assert.deepEqual(await loadConfig({ home }), original);
+  assert.deepEqual(await readdir(home), ['config.json']);
+  assert.equal(created, 0);
+});
+
 test('simultaneous first-time initializations return the same durable phone topic', async (t) => {
   const home = await mkdtemp(join(tmpdir(), 'nofax-config-race-'));
   t.after(() => rm(home, { recursive: true, force: true }));
@@ -199,6 +220,30 @@ test('saved config requires an exact version without rounding', async (t) => {
   }
 });
 
+test('saved timeout must be numerically exact without discarding recoverable transport settings', async (t) => {
+  const home = await mkdtemp(join(tmpdir(), 'nofax-config-exact-timeout-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const original = await initConfig({ home, server: 'https://private.example.invalid', timeoutSeconds: 725 });
+  const path = join(home, 'config.json');
+  const encoded = JSON.stringify(original);
+  for (const literal of ['4.9999999999999999', '725.00000000000001', '3600.0000000000001', '1e309']) {
+    const saved = encoded.replace('"timeoutSeconds":725', `"timeoutSeconds":${literal}`);
+    await writeFile(path, saved, 'utf8');
+    await assert.rejects(loadConfig({ home }), /NOFAX_TIMEOUT_INVALID/);
+    await assert.rejects(initConfig({ home }), /NOFAX_TIMEOUT_INVALID/);
+    assert.equal(await readFile(path, 'utf8'), saved);
+    const recovered = await initConfig({ home, force: true });
+    assert.equal(recovered.server, original.server);
+    assert.equal(recovered.timeoutSeconds, 300);
+    assert.notEqual(recovered.topic, original.topic);
+  }
+  for (const literal of ['725.0', '7250e-1']) {
+    const saved = encoded.replace('"timeoutSeconds":725', `"timeoutSeconds":${literal}`);
+    await writeFile(path, saved.slice(0, -1) + ',"metadata":{"timeoutSeconds":725.00000000000001}}', 'utf8');
+    assert.deepEqual(await loadConfig({ home }), original);
+  }
+});
+
 test('nested config metadata does not collide with envelope keys', async (t) => {
   const home = await mkdtemp(join(tmpdir(), 'nofax-config-nested-'));
   t.after(() => rm(home, { recursive: true, force: true }));
@@ -361,6 +406,18 @@ test('rejects embedded control characters before parsing a notification server U
     assert.throws(() => normalizeServer(`https://ntfy.sh${control}.attacker.invalid`), /NOFAX_SERVER_INVALID/);
     assert.throws(() => normalizeServer(`https://ntfy.sh/${control}`), /NOFAX_SERVER_INVALID/);
   }
+});
+
+test('rejects invisible and percent-encoded server authority characters', () => {
+  for (const server of [
+    'https://ntfy.s\u00adh', 'https://ntfy.s\u200bh',
+    'https://ntfy.s\u034fh', 'https://ntfy.s\ufeffh',
+    'https://ntfy.s%68', 'https://ntfy.s%C2%ADh', 'https://ntfy.s%E2%80%8Bh'
+  ]) {
+    assert.throws(() => normalizeServer(server), /NOFAX_SERVER_INVALID/, server);
+  }
+  assert.equal(normalizeServer('https://b\u00fccher.example:443/'), 'https://xn--bcher-kva.example');
+  assert.equal(normalizeServer('https://xn--bcher-kva.example/'), 'https://xn--bcher-kva.example');
 });
 
 test('rejects non-string notification servers before URL coercion', () => {

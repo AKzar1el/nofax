@@ -39,7 +39,10 @@ async function readConfigJson(path) {
     } catch {
       throw new Error('NOFAX_CONFIG_INVALID_UTF8');
     }
-    return parseUniqueEnvelope(json, { preserveTopLevelNumbers: ['version'] });
+    return parseUniqueEnvelope(json, {
+      preserveTopLevelNumbers: ['version', 'timeoutSeconds'],
+      invalidateLossyTopLevelNumbers: ['timeoutSeconds']
+    });
   } finally {
     await file.close();
   }
@@ -56,9 +59,9 @@ export function resolveNofaxHome({ home, env = process.env } = {}) {
 }
 
 export function normalizeServer(input) {
-  // URL parsing silently strips embedded CR/LF/TAB, which could disguise the
-  // actual destination for notification capabilities and approval callbacks.
-  if (typeof input !== 'string' || /[\x00-\x1f\x7f]/.test(input)) {
+  // URL parsing silently strips controls and some default-ignorable Unicode
+  // characters, which could disguise the destination for approval capabilities.
+  if (typeof input !== 'string' || /[\x00-\x1f\x7f\p{Default_Ignorable_Code_Point}]/u.test(input)) {
     throw new Error('NOFAX_SERVER_INVALID');
   }
   let url;
@@ -71,8 +74,9 @@ export function normalizeServer(input) {
   if (url.username || url.password) throw new Error('NOFAX_SERVER_CREDENTIALS');
   if ((url.pathname && url.pathname !== '/') || url.search || url.hash) throw new Error('NOFAX_SERVER_PATH');
   // URL normalizes missing slashes, empty credentials/query/fragment markers,
-  // backslashes and dot segments. Require an explicit origin in the raw input.
-  if (!/^https?:\/\/[^/\\?#@]+\/?$/i.test(input.trim())) {
+  // backslashes, dot segments and percent-encoded host characters. Require an
+  // explicit origin in the raw input; literal IDNs remain supported.
+  if (!/^https?:\/\/[^/\\?#@%]+\/?$/i.test(input.trim())) {
     throw new Error('NOFAX_SERVER_INVALID');
   }
   if (url.protocol === 'http:' &&
@@ -204,6 +208,9 @@ export async function initConfig({ home, env, server, topic, timeoutSeconds, for
     topic: topic === undefined ? createPhoneTopic() : topic,
     timeoutSeconds: timeoutSeconds === undefined ? (savedConfig?.timeoutSeconds ?? DEFAULT_TIMEOUT_SECONDS) : timeoutSeconds
   });
+  // Never create a configuration that the bounded reader cannot reload.
+  const serialized = `${JSON.stringify(config, null, 2)}\n`;
+  if (Buffer.byteLength(serialized, 'utf8') > MAX_CONFIG_BYTES) throw new Error('NOFAX_CONFIG_TOO_LARGE');
   await mkdir(root, { recursive: true, mode: 0o700 });
   const path = join(root, 'config.json');
   const temporaryPath = join(root, `.config.json.${randomUUID()}.tmp`);
@@ -215,7 +222,7 @@ export async function initConfig({ home, env, server, topic, timeoutSeconds, for
     const file = await open(temporaryPath, 'wx', 0o600);
     temporaryCreated = true;
     try {
-      await file.writeFile(`${JSON.stringify(config, null, 2)}\n`, 'utf8');
+      await file.writeFile(serialized, 'utf8');
       await file.sync();
     } finally {
       await file.close();

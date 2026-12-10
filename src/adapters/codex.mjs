@@ -1,29 +1,25 @@
 import { buildAgentSummary, redactAndBound } from '../protocol.mjs';
 import { requestApproval } from '../ntfy.mjs';
-
-function assertCodexPermissionRequest(input) {
-  if (!input || input.hook_event_name !== 'PermissionRequest') throw new Error('NOFAX_CODEX_EVENT');
-  if (typeof input.tool_name !== 'string' || !input.tool_name) throw new Error('NOFAX_CODEX_TOOL');
-}
+import { readApprovalDecision, readHookEvent, readPermissionContext } from './permission-input.mjs';
 
 export async function handleCodexPermissionRequest(input, {
   config,
   requestApprovalImpl = requestApproval,
   onError = () => {}
 } = {}) {
-  assertCodexPermissionRequest(input);
+  if (readHookEvent(input, 'NOFAX_CODEX_EVENT') !== 'PermissionRequest') throw new Error('NOFAX_CODEX_EVENT');
+  const context = readPermissionContext(input, 'NOFAX_CODEX');
   try {
     const result = await requestApprovalImpl({
       config,
-      title: `Codex needs approval: ${redactAndBound(input.tool_name)}`,
+      title: `Codex needs approval: ${redactAndBound(context.toolName)}`,
       message: buildAgentSummary({
         source: 'Codex',
-        toolName: input.tool_name,
-        cwd: input.cwd,
-        toolInput: input.tool_input
+        ...context
       })
     });
-    if (result.decision === 'allow') {
+    const decision = readApprovalDecision(result);
+    if (decision === 'allow') {
       return {
         hookSpecificOutput: {
           hookEventName: 'PermissionRequest',
@@ -31,7 +27,7 @@ export async function handleCodexPermissionRequest(input, {
         }
       };
     }
-    if (result.decision === 'deny') {
+    if (decision === 'deny') {
       return {
         hookSpecificOutput: {
           hookEventName: 'PermissionRequest',

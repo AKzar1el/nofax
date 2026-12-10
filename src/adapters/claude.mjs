@@ -1,29 +1,25 @@
 import { buildAgentSummary, redactAndBound } from '../protocol.mjs';
 import { requestApproval } from '../ntfy.mjs';
-
-function assertClaudePermissionRequest(input) {
-  if (!input || input.hook_event_name !== 'PermissionRequest') throw new Error('NOFAX_CLAUDE_EVENT');
-  if (typeof input.tool_name !== 'string' || !input.tool_name) throw new Error('NOFAX_CLAUDE_TOOL');
-}
+import { readApprovalDecision, readHookEvent, readPermissionContext } from './permission-input.mjs';
 
 export async function handleClaudePermissionRequest(input, {
   config,
   requestApprovalImpl = requestApproval,
   onError = () => {}
 } = {}) {
-  assertClaudePermissionRequest(input);
+  if (readHookEvent(input, 'NOFAX_CLAUDE_EVENT') !== 'PermissionRequest') throw new Error('NOFAX_CLAUDE_EVENT');
+  const context = readPermissionContext(input, 'NOFAX_CLAUDE');
   try {
     const result = await requestApprovalImpl({
       config,
-      title: `Claude Code needs approval: ${redactAndBound(input.tool_name)}`,
+      title: `Claude Code needs approval: ${redactAndBound(context.toolName)}`,
       message: buildAgentSummary({
         source: 'Claude Code',
-        toolName: input.tool_name,
-        cwd: input.cwd,
-        toolInput: input.tool_input
+        ...context
       })
     });
-    if (result.decision === 'allow') {
+    const decision = readApprovalDecision(result);
+    if (decision === 'allow') {
       return {
         hookSpecificOutput: {
           hookEventName: 'PermissionRequest',
@@ -31,7 +27,7 @@ export async function handleClaudePermissionRequest(input, {
         }
       };
     }
-    if (result.decision === 'deny') {
+    if (decision === 'deny') {
       return {
         hookSpecificOutput: {
           hookEventName: 'PermissionRequest',

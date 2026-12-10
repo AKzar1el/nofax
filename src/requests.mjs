@@ -20,8 +20,9 @@ function parseRequestTimestamp(value) {
   if (typeof value !== 'string') return NaN;
   const parsed = Date.parse(value);
   if (!Number.isFinite(parsed)) return NaN;
-  // Date.parse normalizes impossible ISO calendar days, e.g. February 30.
-  const calendar = /^(\d{4})-(\d{2})-(\d{2})(?:T|$)/.exec(value);
+  // Date.parse normalizes impossible calendar days even with alternate time
+  // separators, surrounding whitespace, or signed six-digit ISO years.
+  const calendar = /^\s*([+-]\d{6}|\d{4})-(\d{2})-(\d{2})(?!\d)/.exec(value);
   if (!calendar) return parsed; // Preserve preexisting non-ISO record compatibility.
   const year = Number(calendar[1]);
   const month = Number(calendar[2]);
@@ -43,8 +44,9 @@ function validateRequest(input) {
   // Persist the bounded, own indexed authority, never inherited values or a
   // caller-controlled iterator that can add or substitute decisions.
   const allowed = Array.from({ length: rawAllowed.length }, (_, index) => {
-    if (!Object.hasOwn(rawAllowed, index)) throw new Error('NOFAX_REQUEST_ALLOWED_INVALID');
-    const value = rawAllowed[index];
+    const descriptor = Object.getOwnPropertyDescriptor(rawAllowed, index);
+    if (!descriptor || !Object.hasOwn(descriptor, 'value')) throw new Error('NOFAX_REQUEST_ALLOWED_INVALID');
+    const value = descriptor.value;
     if (typeof value !== 'string') throw new Error('NOFAX_REQUEST_ALLOWED_INVALID');
     return value.trim();
   });
@@ -166,14 +168,17 @@ async function loadTerminalClaim(path, requestId) {
   }
 }
 
-async function createExclusiveRecord(path, value) {
+async function createExclusiveRecord(path, value, tooLargeCode) {
+  // Enforce the reader's byte limit before creating any durable artifact.
+  const serialized = `${JSON.stringify(value, null, 2)}\n`;
+  if (Buffer.byteLength(serialized, 'utf8') > MAX_REQUEST_RECORD_BYTES) throw new Error(tooLargeCode);
   const temp = `${path}.tmp-${process.pid}-${Math.random().toString(16).slice(2)}`;
   // Exclusive creation prevents a pre-existing hardlink or symlink from
   // redirecting writes; cleanup is limited to the temporary file we created.
   const handle = await open(temp, 'wx', 0o600);
   try {
     try {
-      await handle.writeFile(`${JSON.stringify(value, null, 2)}\n`, 'utf8');
+      await handle.writeFile(serialized, 'utf8');
       await handle.sync();
     } finally {
       await handle.close();
@@ -203,7 +208,7 @@ export async function savePendingRequest({ home, env, request }) {
   if (await loadTerminalClaim(terminal, normalized.requestId) !== null) {
     throw new Error('NOFAX_REQUEST_ALREADY_EXISTS');
   }
-  if (!await createExclusiveRecord(file, normalized)) {
+  if (!await createExclusiveRecord(file, normalized, 'NOFAX_REQUEST_TOO_LARGE')) {
     throw new Error('NOFAX_REQUEST_ALREADY_EXISTS');
   }
   return normalized;
@@ -254,7 +259,7 @@ export async function resolveRequestWithClaim({ home, env, requestId, response, 
     ...(response.text === undefined ? {} : { text: response.text })
   });
   const { terminal } = paths({ home, env, requestId });
-  if (!await createExclusiveRecord(terminal, resolved)) {
+  if (!await createExclusiveRecord(terminal, resolved, 'NOFAX_REQUEST_TERMINAL_TOO_LARGE')) {
     return { request: await loadRequest({ home, env, requestId }), claimed: false };
   }
   return { request: resolved, claimed: true };

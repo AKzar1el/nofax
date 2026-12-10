@@ -12,7 +12,13 @@ function canonicalDecimal(literal) {
   return `${negative ? '-' : ''}${digits.slice(start, end)}e${scale}`;
 }
 
-function scanEnvelope(message, { nested = false, preserveNumbers = false, preserveTopLevelNumbers = [] } = {}) {
+export function isExactDecimalNumber(literal, value) {
+  const rendered = String(value);
+  return Number.isFinite(value) &&
+    (literal === rendered || canonicalDecimal(literal) === canonicalDecimal(rendered));
+}
+
+function scanEnvelope(message, { nested = false, preserveNumbers = false, preserveTopLevelNumbers = [], onLossyTopLevelNumber } = {}) {
   // The caller has already validated JSON syntax. By default scan only
   // envelope keys; hook input also binds the nested tool arguments.
   // Decode escapes so different spellings cannot conceal the same key.
@@ -44,9 +50,10 @@ function scanEnvelope(message, { nested = false, preserveNumbers = false, preser
       numberPattern.lastIndex = index;
       const literal = numberPattern.exec(message)[0];
       const value = Number(literal);
-      const rendered = String(value);
-      if (!Number.isFinite(value) || (literal !== rendered && canonicalDecimal(literal) !== canonicalDecimal(rendered))) {
-        throw new SyntaxError('Lossy JSON number');
+      if (!isExactDecimalNumber(literal, value)) {
+        if (preserveNumbers || frames.length !== 1 || !onLossyTopLevelNumber?.(topLevelKey)) {
+          throw new SyntaxError('Lossy JSON number');
+        }
       }
       index = numberPattern.lastIndex - 1;
     } else if (token === '{') {
@@ -64,8 +71,16 @@ export function hasDuplicateEnvelopeKeys(message, { nested = false } = {}) {
   return scanEnvelope(message, { nested });
 }
 
-export function parseUniqueEnvelope(message, options) {
+export function parseUniqueEnvelope(message, { invalidateLossyTopLevelNumbers = [], ...options } = {}) {
   const parsed = JSON.parse(message);
-  if (scanEnvelope(message, options)) throw new SyntaxError('Duplicate JSON envelope key');
+  const invalid = new Set();
+  const onLossyTopLevelNumber = (key) => {
+    if (!invalidateLossyTopLevelNumbers.includes(key)) return false;
+    invalid.add(key);
+    return true;
+  };
+  if (scanEnvelope(message, { ...options, onLossyTopLevelNumber })) throw new SyntaxError('Duplicate JSON envelope key');
+  // Recoverable fields must remain invalid rather than using a rounded value.
+  for (const key of invalid) parsed[key] = null;
   return parsed;
 }

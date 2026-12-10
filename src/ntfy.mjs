@@ -409,19 +409,26 @@ export async function sendNotification({ config, title, message, actions, priori
 
 export function normalizeOptions(options) {
   if (!Array.isArray(options) || options.length > 3) throw new Error('NOFAX_CHOICE_LIMIT');
-  // Only own indexed choices grant authority; a custom iterator or inherited
-  // entry must not substitute a different action for what the caller supplied.
+  // Only explicit data properties grant authority; getters, inherited entries,
+  // and custom iterators must not substitute a different action.
   const normalized = Array.from({ length: options.length }, (_, index) => {
-    if (!Object.hasOwn(options, index)) throw new Error('NOFAX_CHOICE_INVALID');
-    const option = options[index];
+    const entry = Object.getOwnPropertyDescriptor(options, index);
+    if (!entry || !Object.hasOwn(entry, 'value')) throw new Error('NOFAX_CHOICE_INVALID');
+    const option = entry.value;
     if (typeof option === 'string') {
       const value = option.trim();
       if (!value || value.length > 80 || !value.isWellFormed()) throw new Error('NOFAX_CHOICE_INVALID');
       return { value, ...boundChoiceLabel(value) };
     }
-    if (!option || typeof option.value !== 'string' || typeof option.label !== 'string') throw new Error('NOFAX_CHOICE_INVALID');
-    const value = option.value.trim();
-    const label = option.label.trim();
+    if (!option || typeof option !== 'object') throw new Error('NOFAX_CHOICE_INVALID');
+    const valueField = Object.getOwnPropertyDescriptor(option, 'value');
+    const labelField = Object.getOwnPropertyDescriptor(option, 'label');
+    if (!valueField || !Object.hasOwn(valueField, 'value') || typeof valueField.value !== 'string' ||
+        !labelField || !Object.hasOwn(labelField, 'value') || typeof labelField.value !== 'string') {
+      throw new Error('NOFAX_CHOICE_INVALID');
+    }
+    const value = valueField.value.trim();
+    const label = labelField.value.trim();
     if (!value || !label || value.length > 80 || !value.isWellFormed() || !label.isWellFormed()) {
       throw new Error('NOFAX_CHOICE_INVALID');
     }
@@ -513,9 +520,11 @@ export async function createRemoteRequest({
 
 function snapshotAllowedDecisions(allowed) {
   if (!Array.isArray(allowed) || allowed.length < 1 || allowed.length > 3) return null;
-  // Preserve invalid sparse slots rather than promoting inherited values to authority.
-  return Array.from({ length: allowed.length }, (_, index) =>
-    Object.hasOwn(allowed, index) ? allowed[index] : undefined);
+  // Preserve invalid sparse or accessor-backed slots without executing getters.
+  return Array.from({ length: allowed.length }, (_, index) => {
+    const descriptor = Object.getOwnPropertyDescriptor(allowed, index);
+    return descriptor && Object.hasOwn(descriptor, 'value') ? descriptor.value : undefined;
+  });
 }
 
 function parseNtfyPoll(text, requestId, allowed, kind, responseTopic) {

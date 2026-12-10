@@ -201,7 +201,9 @@ npm run deploy
 
 `NTFY_SERVER` must be an **HTTPS origin only** (for example,
 `https://ntfy.example`), without userinfo, paths other than `/`, query strings
-or fragments. Cleartext `http://` is deliberately rejected for remote Worker
+or fragments. Percent-encoded hostname characters and default-ignorable
+Unicode characters are rejected; visible internationalized domain names and
+Punycode are supported. Cleartext `http://` is deliberately rejected for remote Worker
 publishing. Before upgrading a deployment that uses a custom ntfy server,
 configure a trusted HTTPS endpoint with a valid certificate; otherwise
 notifications will fail closed. Do not embed credentials in the server URL.
