@@ -1,0 +1,92 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { mkdtemp, readdir, readFile, rm, unlink, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+import { runCli } from '../src/cli.mjs';
+import { savePendingRequest, resolveRequest, listPendingRequests, listRequestHistory } from '../src/requests.mjs';
+
+const exec = promisify(execFile);
+const cli = fileURLToPath(new URL('../bin/nofax.mjs', import.meta.url));
+
+async function fixture(t) {
+  const home = await mkdtemp(join(tmpdir(), 'nofax-history-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const requests = [
+    { requestId: 'nfx_aaaaaaaaaaaaaaaaaaaaaaaa', kind: 'approval', allowed: ['allow', 'deny'], createdAt: '2026-09-09T18:00:00.000Z' },
+    { requestId: 'nfx_bbbbbbbbbbbbbbbbbbbbbbbb', kind: 'refinement', allowed: ['refine'], createdAt: '2026-09-09T19:00:00.000Z' },
+    { requestId: 'nfx_cccccccccccccccccccccccc', kind: 'choice', allowed: ['private choice'], createdAt: '2026-09-09T20:00:00.000Z' }
+  ];
+  for (const request of requests) {
+    await savePendingRequest({ home, request: {
+      ...request, version: 1, status: 'pending',
+      responseTopic: 'nofax_r_abcdefghijklmnopqrstuvwxyz123456'
+    } });
+  }
+  await resolveRequest({ home, requestId: requests[0].requestId,
+    response: { decision: 'deny' }, resolvedAt: '2026-09-09T18:01:00.000Z' });
+  await resolveRequest({ home, requestId: requests[1].requestId,
+    response: { decision: 'refine', text: 'private human text' }, resolvedAt: '2026-09-09T19:01:00.000Z' });
+  // The terminal claim remains authoritative even if the original record is absent.
+  await unlink(join(home, 'requests', requests[1].requestId + '.json'));
+  return { home, requests };
+}
+
+async function invoke(home, ...args) {
+  return exec(process.execPath, [cli, ...args], { env: { ...process.env, NOFAX_HOME: home } });
+}
+
+test('request-history discovers recent pending and resolved IDs without exposing decisions or changing files', async (t) => {
+  const { home, requests } = await fixture(t);
+  const dir = join(home, 'requests');
+  const snapshot = async () => Promise.all((await readdir(dir)).sort().map(async (name) =>
+    [name, await readFile(join(dir, name), 'utf8')]));
+  const before = await snapshot();
+  const { stdout, stderr } = await invoke(home, 'request-history');
+  assert.equal(stderr, '');
+  assert.deepEqual(JSON.parse(stdout), { requests: [
+    { requestId: requests[2].requestId, kind: 'choice', status: 'pending', createdAt: requests[2].createdAt },
+    { requestId: requests[1].requestId, kind: 'refinement', status: 'resolved', createdAt: requests[1].createdAt, resolvedAt: '2026-09-09T19:01:00.000Z' },
+    { requestId: requests[0].requestId, kind: 'approval', status: 'resolved', createdAt: requests[0].createdAt, resolvedAt: '2026-09-09T18:01:00.000Z' }
+  ] });
+  assert.deepEqual(JSON.parse((await invoke(home, 'request-history', '--limit', '2')).stdout).requests.map(r => r.requestId),
+    [requests[2].requestId, requests[1].requestId]);
+  assert.deepEqual(JSON.parse((await invoke(home, 'pending')).stdout).requests.map(r => r.requestId), [requests[2].requestId]);
+  assert.deepEqual(await listRequestHistory({ home }), JSON.parse(stdout).requests);
+  assert.deepEqual((await listPendingRequests({ home, includeResolved: true })).map(r => r.requestId),
+    [requests[2].requestId]);
+  assert.match((await invoke(home, '--help')).stdout, /request-history \[--limit N\]/);
+  assert.deepEqual(await snapshot(), before);
+  assert.deepEqual(await readdir(home), ['requests']);
+});
+
+test('request-history validates corrupt terminal-only records even outside the output limit', async (t) => {
+  const { home, requests } = await fixture(t);
+  await writeFile(join(home, 'requests', requests[1].requestId + '.terminal.json'), '{invalid');
+  await assert.rejects(invoke(home, 'request-history', '--limit', '1'), error => {
+    assert.equal(error.code, 1);
+    assert.equal(error.stdout, '');
+    assert.match(error.stderr, /NOFAX_REQUEST_TERMINAL_INVALID_JSON/);
+    return true;
+  });
+});
+
+test('request-history rejects invalid limits before storage and returns empty for an uninitialized home', async (t) => {
+  const home = await mkdtemp(join(tmpdir(), 'nofax-history-empty-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  assert.deepEqual(JSON.parse((await invoke(home, 'request-history')).stdout), { requests: [] });
+  assert.deepEqual(await readdir(home), []);
+  for (const args of [['--limit', '0'], ['--limit', '101'], ['--limit', '1.5'], ['unexpected']]) {
+    let touched = false;
+    const code = await runCli(['request-history', ...args], {
+      stdout: { write: () => assert.fail('Unexpected output') },
+      stderr: { write: () => {} },
+      listRequestHistoryImpl: async () => { touched = true; return []; }
+    });
+    assert.equal(code, 1);
+    assert.equal(touched, false);
+  }
+});
