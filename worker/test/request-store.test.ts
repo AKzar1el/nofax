@@ -102,6 +102,48 @@ describe("NofaxRequestStore", () => {
     });
   });
 
+  it("persists only the bounded own indexed choice values, not a custom iterator", async () => {
+    await runInDurableObject(rawStore("custom-allowed-iterator"), async (instance) => {
+      const allowed = ["ship"];
+      Object.defineProperty(allowed, Symbol.iterator, {
+        value: function* () {
+          yield "hold";
+          yield "later";
+          yield "cancel";
+          yield "review";
+        }
+      });
+      const input = pending({ kind: "choice", allowed });
+      const created = await instance.createRequest(input);
+      expect(created.allowed).toEqual(["ship"]);
+      expect(instance.getRequest(input.requestId)).toEqual(created);
+    });
+  });
+
+  it("rejects inherited values in a sparse allow-list before persistence", async () => {
+    await runInDurableObject(rawStore("inherited-allowed-value"), async (instance) => {
+      const allowed = new Array<string>(1);
+      Object.setPrototypeOf(allowed, Object.assign(Object.create(Array.prototype), { 0: "ship" }));
+      const input = pending({ kind: "choice", allowed });
+      await expect(instance.createRequest(input)).rejects.toThrow("NOFAX_REQUEST_ALLOWED_INVALID");
+      expect(instance.getRequest(input.requestId)).toBeNull();
+    });
+  });
+
+  it("rejects accessor-backed allow-list entries without invoking the getter", async () => {
+    await runInDurableObject(rawStore("accessor-allowed-value"), async (instance) => {
+      let getterReads = 0;
+      const allowed = ["ship"];
+      Object.defineProperty(allowed, 0, {
+        get() { getterReads += 1; return "ship"; }
+      });
+      const input = pending({ kind: "choice", allowed });
+      await expect(instance.createRequest(input)).rejects.toThrow("NOFAX_REQUEST_ALLOWED_INVALID");
+      expect(getterReads).toBe(0);
+      expect(instance.getRequest(input.requestId)).toBeNull();
+    });
+  });
+
   it("rejects ill-formed Unicode in choice values before persistence and when reading legacy rows", async () => {
     const raw = rawStore("choice-invalid-unicode");
     const input = pending({ kind: "choice", allowed: ["ship", "hold"] });
