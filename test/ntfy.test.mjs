@@ -1851,6 +1851,22 @@ test('poll authority snapshots do not turn inherited or oversized options into v
   }
 });
 
+test('direct polls reject accessor-backed authority without reading it', async () => {
+  const requestId = 'nfx_abcdefghijklmnopqrstuvwxyz';
+  let reads = 0;
+  const allowed = new Array(1);
+  Object.defineProperty(allowed, 0, { get() { reads += 1; return 'allow'; } });
+  const result = await pollRemoteResponse({
+    config, responseTopic: 'nofax_r_abcdefghijklmnopqrstuvwxyz', requestId,
+    allowed, kind: 'approval', timeoutMs: 1000,
+    fetchImpl: async () => jsonResponse(JSON.stringify({
+      event: 'message', message: JSON.stringify({ v: 1, requestId, decision: 'allow' })
+    }) + '\n')
+  });
+  assert.equal(result, null);
+  assert.equal(reads, 0);
+});
+
 test('direct response waits pin their destination and authority across poll intervals', async () => {
   const mutable = { ...config };
   const allowed = ['deny'];
