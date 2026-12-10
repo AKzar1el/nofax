@@ -44,8 +44,9 @@ function validateRequest(input) {
   // Persist the bounded, own indexed authority, never inherited values or a
   // caller-controlled iterator that can add or substitute decisions.
   const allowed = Array.from({ length: rawAllowed.length }, (_, index) => {
-    if (!Object.hasOwn(rawAllowed, index)) throw new Error('NOFAX_REQUEST_ALLOWED_INVALID');
-    const value = rawAllowed[index];
+    const descriptor = Object.getOwnPropertyDescriptor(rawAllowed, index);
+    if (!descriptor || !Object.hasOwn(descriptor, 'value')) throw new Error('NOFAX_REQUEST_ALLOWED_INVALID');
+    const value = descriptor.value;
     if (typeof value !== 'string') throw new Error('NOFAX_REQUEST_ALLOWED_INVALID');
     return value.trim();
   });

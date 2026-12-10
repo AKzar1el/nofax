@@ -29,6 +29,20 @@ test('pending requests persist and reload without losing the response topic', as
   assert.equal(stored.responseTopic, pending.responseTopic);
 });
 
+test('pending requests reject accessor-backed decision slots without persisting them', async (t) => {
+  const root = await home(t);
+  let reads = 0;
+  const allowed = ['allow', 'deny'];
+  Object.defineProperty(allowed, 0, { get() { reads += 1; return 'allow'; } });
+  await assert.rejects(
+    savePendingRequest({ home: root, request: { ...pending, allowed } }),
+    /NOFAX_REQUEST_ALLOWED_INVALID/
+  );
+  assert.equal(reads, 0);
+  await assert.rejects(loadRequest({ home: root, requestId: pending.requestId }), /NOFAX_REQUEST_NOT_FOUND/);
+  assert.deepEqual(await savePendingRequest({ home: root, request: pending }), pending);
+});
+
 test('pending records reject embedded terminal decisions and private response text', async (t) => {
   const root = await home(t);
   const terminalFields = {
