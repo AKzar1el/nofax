@@ -513,9 +513,11 @@ export async function createRemoteRequest({
 
 function snapshotAllowedDecisions(allowed) {
   if (!Array.isArray(allowed) || allowed.length < 1 || allowed.length > 3) return null;
-  // Preserve invalid sparse slots rather than promoting inherited values to authority.
-  return Array.from({ length: allowed.length }, (_, index) =>
-    Object.hasOwn(allowed, index) ? allowed[index] : undefined);
+  // Preserve invalid sparse or accessor-backed slots without executing getters.
+  return Array.from({ length: allowed.length }, (_, index) => {
+    const descriptor = Object.getOwnPropertyDescriptor(allowed, index);
+    return descriptor && Object.hasOwn(descriptor, 'value') ? descriptor.value : undefined;
+  });
 }
 
 function parseNtfyPoll(text, requestId, allowed, kind, responseTopic) {

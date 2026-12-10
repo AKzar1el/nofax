@@ -1245,8 +1245,11 @@ export function parseResponseMessage(message, authority) {
   // sparse or malformed arrays must never authorize a human response.
   const decisions = new Set();
   for (let index = 0; index < allowed.length; index += 1) {
-    const value = allowed[index];
-    if (!Object.hasOwn(allowed, index) || typeof value !== 'string' ||
+    // Accessors and inherited slots are not explicit decision authority.
+    const descriptor = Object.getOwnPropertyDescriptor(allowed, index);
+    if (!descriptor || !Object.hasOwn(descriptor, 'value')) return null;
+    const value = descriptor.value;
+    if (typeof value !== 'string' ||
         !value || value !== value.trim() || value.length > 80 ||
         !value.isWellFormed() || decisions.has(value)) return null;
     decisions.add(value);
