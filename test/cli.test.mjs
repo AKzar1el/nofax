@@ -146,6 +146,107 @@ test('doctor does not echo arbitrary filesystem errors or attempt a recovery wri
   assert.doesNotMatch(stdout.read(), /SYNTHETIC_SENSITIVE|UNAUTHORIZED_RECOVERY/);
 });
 
+test('hook-config renders a config-aware Gemini preview without installing or contacting anything', async (t) => {
+  const home = await mkdtemp(join(tmpdir(), 'nofax-hook-config-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const path = join(home, 'config.json');
+  const original = JSON.stringify({
+    version: 1, server: 'https://private-notification.example.invalid',
+    topic: 'nofax_abcdefghijklmnopqrstuvwxyzABCDEF', timeoutSeconds: 725
+  });
+  await writeFile(path, original);
+  const noEffect = async () => { throw new Error('HOOK_CONFIG_MUST_BE_READ_ONLY'); };
+  const stdout = capture();
+  const stderr = capture();
+  assert.equal(await runCli(['hook-config', 'gemini'], {
+    env: { NOFAX_HOME: home }, stdout, stderr,
+    initConfigImpl: noEffect, sendNotificationImpl: noEffect,
+    requestApprovalImpl: noEffect, requestRefinementImpl: noEffect,
+    listPendingRequestsImpl: noEffect, loadRequestImpl: noEffect,
+    runMcpServerImpl: noEffect
+  }), 0);
+  assert.deepEqual(JSON.parse(stdout.read()), { hooks: {
+    BeforeTool: [{
+      matcher: 'run_shell_command|write_file|replace',
+      hooks: [{ name: 'nofax-approval', type: 'command', command: 'nofax hook gemini', timeout: 755000 }]
+    }],
+    Notification: [{
+      matcher: 'ToolPermission',
+      hooks: [{ name: 'nofax-notification', type: 'command', command: 'nofax hook gemini' }]
+    }]
+  } });
+  assert.equal(stderr.read(), '');
+  assert.doesNotMatch(stdout.read(), /private-notification|abcdefghijklmnopqrstuvwxyzABCDEF/);
+  const cli = fileURLToPath(new URL('../bin/nofax.mjs', import.meta.url));
+  const result = spawnSync(process.execPath, [cli, 'hook-config', 'gemini'], {
+    env: { ...process.env, NOFAX_HOME: home }, encoding: 'utf8',
+    timeout: 10000, windowsHide: true
+  });
+  assert.ifError(result.error);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stderr, '');
+  assert.deepEqual(JSON.parse(result.stdout), JSON.parse(stdout.read()));
+  assert.equal(await readFile(path, 'utf8'), original);
+  assert.deepEqual(await readdir(home), ['config.json']);
+});
+
+test('hook-config previews the documented Claude and Codex PermissionRequest hooks', async () => {
+  for (const adapter of ['claude', 'codex']) {
+    const stdout = capture();
+    const stderr = capture();
+    assert.equal(await runCli(['hook-config', adapter], {
+      stdout, stderr,
+      loadConfigImpl: async () => ({
+        version: 1, server: 'https://ntfy.sh',
+        topic: 'nofax_abcdefghijklmnopqrstuvwxyzABCDEF', timeoutSeconds: 300
+      })
+    }), 0);
+    assert.deepEqual(JSON.parse(stdout.read()), { hooks: {
+      PermissionRequest: [{
+        matcher: '.*',
+        hooks: [{
+          type: 'command', command: `nofax hook ${adapter}`,
+          ...(adapter === 'codex' ? { statusMessage: 'Waiting for Nofax approval' } : {})
+        }]
+      }]
+    } });
+    assert.equal(stderr.read(), '');
+  }
+});
+
+test('hook-config rejects unsupported or extra arguments before reading config', async () => {
+  for (const args of [
+    ['hook-config'], ['hook-config', 'unsupported'],
+    ['hook-config', 'gemini', 'extra'], ['hook-config', 'codex', '--force']
+  ]) {
+    const stdout = capture();
+    const stderr = capture();
+    let loads = 0;
+    assert.equal(await runCli(args, {
+      stdout, stderr, loadConfigImpl: async () => { loads += 1; }
+    }), 1);
+    assert.equal(loads, 0);
+    assert.equal(stdout.read(), '');
+  }
+});
+
+test('hook-config emits no snippet for missing, invalid or legacy local setup', async () => {
+  for (const [loadConfigImpl, expected] of [
+    [async () => { throw new Error('NOFAX_NOT_INITIALIZED'); }, /nofax init/],
+    [async () => { throw new Error('SYNTHETIC_PRIVATE_PATH'); }, /nofax doctor/],
+    [async () => ({
+      version: 1, server: 'https://ntfy.sh', topic: 'M9_aBcD2'.repeat(4), timeoutSeconds: 300
+    }), /init --force/]
+  ]) {
+    const stdout = capture();
+    const stderr = capture();
+    assert.equal(await runCli(['hook-config', 'gemini'], { stdout, stderr, loadConfigImpl }), 1);
+    assert.equal(stdout.read(), '');
+    assert.match(stderr.read(), expected);
+    assert.doesNotMatch(stderr.read(), /SYNTHETIC_PRIVATE_PATH|M9_aBcD2/);
+  }
+});
+
 test('config masks its notification capability by default and reveals it only on request', async () => {
   const topic = 'nofax_abcdefghijklmnopqrstuvwxyzABCDEF';
   const config = { version: 1, server: 'https://ntfy.example.invalid', topic, timeoutSeconds: 725 };

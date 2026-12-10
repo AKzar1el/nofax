@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFile, readdir } from "node:fs/promises";
 import test from "node:test";
 import { DEFAULT_TIMEOUT_SECONDS } from "../src/config.mjs";
+import { runCli } from "../src/cli.mjs";
 
 const root = new URL("../", import.meta.url);
 
@@ -72,6 +73,31 @@ test("Gemini BeforeTool example allows the full human-decision window", async ()
   const requiredMs = DEFAULT_TIMEOUT_SECONDS * 1000 + 15_000 + 5_000 + 10_000;
   assert.ok(hookTimeout >= requiredMs,
     `Gemini hook must allow at least ${requiredMs} ms, got ${hookTimeout}`);
+});
+
+test("hook-config previews match all documented default hook definitions", async () => {
+  const readme = (await readFile(new URL("README.md", root), "utf8")).replace(/\r\n/g, "\n");
+  for (const [adapter, heading] of [
+    ["claude", "Claude Code"], ["codex", "Codex"], ["gemini", "Gemini CLI"]
+  ]) {
+    const section = readme.split(`### ${heading}\n`)[1]?.split("\n### ")[0];
+    assert.ok(section, `Missing ${heading} integration section`);
+    const json = /```json\s*([\s\S]*?)```/.exec(section)?.[1];
+    assert.ok(json, `Missing ${heading} hook JSON example`);
+    let stdout = "";
+    let stderr = "";
+    assert.equal(await runCli(["hook-config", adapter], {
+      stdout: { write: (text) => { stdout += text; } },
+      stderr: { write: (text) => { stderr += text; } },
+      loadConfigImpl: async () => ({
+        version: 1, server: "https://ntfy.sh",
+        topic: "nofax_abcdefghijklmnopqrstuvwxyzABCDEF",
+        timeoutSeconds: DEFAULT_TIMEOUT_SECONDS
+      })
+    }), 0, stderr);
+    assert.deepEqual(JSON.parse(stdout), JSON.parse(json));
+    assert.equal(stderr, "");
+  }
 });
 
 test("mode documentation distinguishes local and remote capabilities without stale version labels", async () => {
