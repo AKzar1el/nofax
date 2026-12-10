@@ -661,6 +661,24 @@ describe("remote ntfy publisher", () => {
     expect(fetchCalls).toBe(0);
   });
 
+  it("rejects invisible and percent-encoded server authority characters before publishing", async () => {
+    let fetchCalls = 0;
+    const fetchImpl = (async () => {
+      fetchCalls += 1;
+      return new Response("unexpected");
+    }) as typeof fetch;
+    for (const server of [
+      "https://ntfy.s\u00adh", "https://ntfy.s\u200bh",
+      "https://ntfy.s\u034fh", "https://ntfy.s\ufeffh",
+      "https://ntfy.s%68", "https://ntfy.s%C2%ADh", "https://ntfy.s%E2%80%8Bh"
+    ]) {
+      await expect(publishNotification({
+        env: env({ NTFY_SERVER: server }), title: "Alert", message: "Synthetic", fetchImpl
+      })).rejects.toThrow("NOFAX_NTFY_SERVER_INVALID");
+    }
+    expect(fetchCalls).toBe(0);
+  });
+
   it("normalizes the configured HTTPS ntfy origin", async () => {
     let target = "";
     const fetchImpl = (async (url: RequestInfo | URL) => {
@@ -674,6 +692,12 @@ describe("remote ntfy publisher", () => {
       fetchImpl
     });
     expect(target).toBe("https://ntfy.example/");
+    for (const server of ["https://b\u00fccher.example:443/", "https://xn--bcher-kva.example/"]) {
+      await publishNotification({
+        env: env({ NTFY_SERVER: server }), title: "Alert", message: "Synthetic", fetchImpl
+      });
+      expect(target).toBe("https://xn--bcher-kva.example/");
+    }
   });
 
   it("preserves numeric ntfy rate-limit diagnostics without provider prose", async () => {

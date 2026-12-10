@@ -408,6 +408,18 @@ test('rejects embedded control characters before parsing a notification server U
   }
 });
 
+test('rejects invisible and percent-encoded server authority characters', () => {
+  for (const server of [
+    'https://ntfy.s\u00adh', 'https://ntfy.s\u200bh',
+    'https://ntfy.s\u034fh', 'https://ntfy.s\ufeffh',
+    'https://ntfy.s%68', 'https://ntfy.s%C2%ADh', 'https://ntfy.s%E2%80%8Bh'
+  ]) {
+    assert.throws(() => normalizeServer(server), /NOFAX_SERVER_INVALID/, server);
+  }
+  assert.equal(normalizeServer('https://b\u00fccher.example:443/'), 'https://xn--bcher-kva.example');
+  assert.equal(normalizeServer('https://xn--bcher-kva.example/'), 'https://xn--bcher-kva.example');
+});
+
 test('rejects non-string notification servers before URL coercion', () => {
   let coerced = false;
   const custom = { toString() { coerced = true; return 'https://safe.example.invalid'; } };

@@ -59,9 +59,9 @@ export function resolveNofaxHome({ home, env = process.env } = {}) {
 }
 
 export function normalizeServer(input) {
-  // URL parsing silently strips embedded CR/LF/TAB, which could disguise the
-  // actual destination for notification capabilities and approval callbacks.
-  if (typeof input !== 'string' || /[\x00-\x1f\x7f]/.test(input)) {
+  // URL parsing silently strips controls and some default-ignorable Unicode
+  // characters, which could disguise the destination for approval capabilities.
+  if (typeof input !== 'string' || /[\x00-\x1f\x7f\p{Default_Ignorable_Code_Point}]/u.test(input)) {
     throw new Error('NOFAX_SERVER_INVALID');
   }
   let url;
@@ -74,8 +74,9 @@ export function normalizeServer(input) {
   if (url.username || url.password) throw new Error('NOFAX_SERVER_CREDENTIALS');
   if ((url.pathname && url.pathname !== '/') || url.search || url.hash) throw new Error('NOFAX_SERVER_PATH');
   // URL normalizes missing slashes, empty credentials/query/fragment markers,
-  // backslashes and dot segments. Require an explicit origin in the raw input.
-  if (!/^https?:\/\/[^/\\?#@]+\/?$/i.test(input.trim())) {
+  // backslashes, dot segments and percent-encoded host characters. Require an
+  // explicit origin in the raw input; literal IDNs remain supported.
+  if (!/^https?:\/\/[^/\\?#@%]+\/?$/i.test(input.trim())) {
     throw new Error('NOFAX_SERVER_INVALID');
   }
   if (url.protocol === 'http:' &&
