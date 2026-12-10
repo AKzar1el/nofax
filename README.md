@@ -96,6 +96,14 @@ missing or invalid records return `1`. A resolved request may have been denied:
 neither this command's exit code nor its status grants approval. MCP callers
 must use the existing explicit decision workflow.
 
+If you lost the ID, run `nofax request-history` (or
+`nofax request-history --limit 10`). It returns the newest local durable
+requests by creation time, including pending and resolved records, with the
+same metadata-only fields as `request-status`. The default limit is 20 and the
+accepted range is 1–100. It never contacts ntfy or changes request state.
+Resolved does not mean approved, and an empty history is not proof that no
+notification was sent: blocking CLI requests are not durable MCP requests.
+
 ### 4. Use it
 
 ```bash

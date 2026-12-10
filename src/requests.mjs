@@ -269,7 +269,7 @@ export async function resolveRequest(options) {
   return (await resolveRequestWithClaim(options)).request;
 }
 
-export async function listPendingRequests({ home, env, limit = 20 } = {}) {
+async function listRequests({ home, env, limit = 20, includeResolved = false } = {}) {
   if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new Error('NOFAX_REQUEST_LIMIT_INVALID');
   const root = resolveNofaxHome({ home, env });
   const requestsRoot = join(root, 'requests');
@@ -284,11 +284,20 @@ export async function listPendingRequests({ home, env, limit = 20 } = {}) {
   const newestFirst = (left, right) => Date.parse(right.createdAt) - Date.parse(left.createdAt) || right.requestId.localeCompare(left.requestId);
   for await (const { name } of directory) {
     if (!name.endsWith('.json')) continue;
-    const requestId = name.slice(0, -5);
+    const requestId = includeResolved && name.endsWith('.terminal.json')
+      ? name.slice(0, -'.terminal.json'.length)
+      : name.slice(0, -5);
     if (!REQUEST_ID.test(requestId)) continue;
     try {
       const request = await loadRequest({ home: root, requestId });
-      if (request.status !== 'pending') continue;
+      if (!includeResolved && request.status !== 'pending') continue;
+      // Both the original record and a terminal claim can name the same request.
+      // Deduplicate only the bounded result set, preferring a resolved observation.
+      const existing = results.findIndex((entry) => entry.requestId === requestId);
+      if (existing !== -1) {
+        if (results[existing].status === 'resolved' && request.status !== 'resolved') continue;
+        results.splice(existing, 1);
+      }
       // Scan every file to retain fail-closed validation, but keep only the newest limit records in memory.
       if (results.length === limit && newestFirst(request, results[results.length - 1]) >= 0) continue;
       results.push(request);
@@ -300,4 +309,15 @@ export async function listPendingRequests({ home, env, limit = 20 } = {}) {
     }
   }
   return results;
+}
+
+export async function listPendingRequests(options = {}) {
+  return listRequests({ ...options, includeResolved: false });
+}
+
+export async function listRequestHistory(options = {}) {
+  const requests = await listRequests({ ...options, includeResolved: true });
+  return requests.map(({ requestId, kind, status, createdAt, resolvedAt }) => ({
+    requestId, kind, status, createdAt, ...(status === 'resolved' ? { resolvedAt } : {})
+  }));
 }
