@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { runCli } from '../src/cli.mjs';
 import { loadConfig } from '../src/config.mjs';
 import { savePendingRequest, resolveRequest } from '../src/requests.mjs';
@@ -295,6 +297,98 @@ test('pending fails closed when local request records are corrupt', async () => 
   }), 1);
   assert.equal(stdout.read(), '');
   assert.match(stderr.read(), /NOFAX_REQUEST_INVALID_JSON/);
+});
+
+test('request-status recovers pending and resolved metadata without revealing the decision or transport', async (t) => {
+  const home = await mkdtemp(join(tmpdir(), 'nofax-cli-request-status-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const requestId = 'nfx_abcdefghijklmnopqrstuvwx';
+  const createdAt = '2026-11-11T02:00:00.000Z';
+  const resolvedAt = '2026-11-11T02:02:00.000Z';
+  await savePendingRequest({ home, request: {
+    version: 1, requestId, kind: 'approval',
+    responseTopic: 'nofax_r_private_response_capability',
+    allowed: ['allow', 'deny', 'refine'], status: 'pending', createdAt
+  } });
+  const noEffect = async () => { throw new Error('STATUS_MUST_BE_READ_ONLY'); };
+  const inspect = async () => {
+    const stdout = capture();
+    const stderr = capture();
+    const code = await runCli(['request-status', requestId], {
+      env: { NOFAX_HOME: home }, stdout, stderr,
+      loadConfigImpl: noEffect, initConfigImpl: noEffect,
+      sendNotificationImpl: noEffect, requestApprovalImpl: noEffect,
+      requestRefinementImpl: noEffect, listPendingRequestsImpl: noEffect
+    });
+    assert.equal(code, 0);
+    assert.equal(stderr.read(), '');
+    assert.doesNotMatch(stdout.read(), /private_response_capability|PRIVATE_REFINEMENT|decision|allowed|topic/);
+    return JSON.parse(stdout.read());
+  };
+  assert.deepEqual(await inspect(), { request: {
+    requestId, kind: 'approval', status: 'pending', createdAt
+  } });
+  await resolveRequest({ home, requestId, resolvedAt,
+    response: { decision: 'refine', text: 'PRIVATE_REFINEMENT' }
+  });
+  assert.deepEqual(await inspect(), { request: {
+    requestId, kind: 'approval', status: 'resolved', createdAt, resolvedAt
+  } });
+});
+
+test('request-status rejects invalid, missing, and corrupt records without success JSON', async (t) => {
+  const home = await mkdtemp(join(tmpdir(), 'nofax-cli-request-status-errors-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const requestId = 'nfx_abcdefghijklmnopqrstuvwx';
+  const verify = async (args, expected) => {
+    const stdout = capture();
+    const stderr = capture();
+    assert.equal(await runCli(args, { env: { NOFAX_HOME: home }, stdout, stderr }), 1);
+    assert.equal(stdout.read(), '');
+    assert.match(stderr.read(), expected);
+  };
+  await verify(['request-status'], /NOFAX_REQUEST_ID_REQUIRED/);
+  await verify(['request-status', requestId, 'extra'], /NOFAX_UNEXPECTED_ARGUMENT/);
+  await verify(['request-status', '--unknown'], /NOFAX_UNKNOWN_FLAG/);
+  await verify(['request-status', '../config.json'], /NOFAX_REQUEST_ID_INVALID/);
+  await verify(['request-status', requestId], /NOFAX_REQUEST_NOT_FOUND/);
+  await savePendingRequest({ home, request: {
+    version: 1, requestId, kind: 'approval',
+    responseTopic: 'nofax_r_private_response_capability',
+    allowed: ['allow', 'deny'], status: 'pending',
+    createdAt: '2026-11-11T02:00:00.000Z'
+  } });
+  await writeFile(join(home, 'requests', requestId + '.json'), '{broken');
+  await verify(['request-status', requestId], /NOFAX_REQUEST_INVALID_JSON/);
+});
+
+test('packaged CLI finds a denied request that disappeared from the pending list', async (t) => {
+  const home = await mkdtemp(join(tmpdir(), 'nofax-cli-recover-denial-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const requestId = 'nfx_abcdefghijklmnopqrstuvwx';
+  const createdAt = '2026-11-11T02:00:00.000Z';
+  const resolvedAt = '2026-11-11T02:02:00.000Z';
+  const cli = fileURLToPath(new URL('../bin/nofax.mjs', import.meta.url));
+  const invoke = (...args) => {
+    const result = spawnSync(process.execPath, [cli, ...args], {
+      env: { ...process.env, NOFAX_HOME: home }, encoding: 'utf8',
+      timeout: 10000, windowsHide: true
+    });
+    assert.ifError(result.error);
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stderr, '');
+    return JSON.parse(result.stdout);
+  };
+  await savePendingRequest({ home, request: {
+    version: 1, requestId, kind: 'approval', status: 'pending', createdAt,
+    responseTopic: 'nofax_r_private_response_capability', allowed: ['allow', 'deny']
+  } });
+  assert.deepEqual(invoke('pending'), { requests: [{ requestId, kind: 'approval', status: 'pending', createdAt }] });
+  await resolveRequest({ home, requestId, resolvedAt, response: { decision: 'deny' } });
+  assert.deepEqual(invoke('pending'), { requests: [] });
+  assert.deepEqual(invoke('request-status', requestId), { request: {
+    requestId, kind: 'approval', status: 'resolved', createdAt, resolvedAt
+  } });
 });
 
 test('init creates config and prints a subscription URL', async (t) => {
