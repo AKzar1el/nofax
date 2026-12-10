@@ -28,7 +28,9 @@ export function readPermissionContext(input, prefix) {
   // The approval title and summary must describe the same explicit input.
   // Do not invoke accessors or accept inherited approval context.
   const toolName = readHookField(input, 'tool_name', `${prefix}_TOOL`);
-  if (typeof toolName !== 'string' || !toolName.trim() || !toolName.isWellFormed()) {
+  // Display escapes alone do not identify a tool that a human can approve.
+  if (typeof toolName !== 'string' || !toolName.isWellFormed() ||
+      !toolName.replace(/[\p{Default_Ignorable_Code_Point}\p{Cc}\u2800\ufff9-\ufffb]/gu, '').trim()) {
     throw new Error(`${prefix}_TOOL`);
   }
   return {
