@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { initConfig, isLegacyRepeatedTopic, loadConfig } from './config.mjs';
-import { requestApproval, requestRefinement, sendNotification } from './ntfy.mjs';
+import { normalizeOptions, requestApproval, requestChoice, requestRefinement, sendNotification } from './ntfy.mjs';
 import { listPendingRequests, loadRequest } from './requests.mjs';
 import { handleClaudePermissionRequest } from './adapters/claude.mjs';
 import { handleCodexPermissionRequest } from './adapters/codex.mjs';
@@ -8,7 +8,7 @@ import { handleGeminiHook } from './adapters/gemini.mjs';
 import { redactDiagnosticSecrets } from './protocol.mjs';
 import { isExactDecimalNumber, parseUniqueEnvelope } from './json-envelope.mjs';
 
-const HELP = `nofax - remote approvals and notifications for coding agents\n\nUsage:\n  nofax --version\n  nofax init [--server URL] [--topic TOPIC] [--timeout SECONDS] [--force]\n  nofax doctor\n  nofax test\n  nofax pending [--limit N]\n  nofax request-status REQUEST_ID\n  nofax notify [--title TITLE] MESSAGE...\n  nofax approve [--title TITLE] MESSAGE...\n  nofax refine [--title TITLE] MESSAGE...\n  nofax mcp\n  nofax config [--show-topic]\n  nofax hook-config <claude|codex|gemini>\n  nofax hook claude\n  nofax hook codex\n  nofax hook gemini\n\nEnvironment:\n  NOFAX_HOME   Override ~/.nofax\n`;
+const HELP = `nofax - remote approvals and notifications for coding agents\n\nUsage:\n  nofax --version\n  nofax init [--server URL] [--topic TOPIC] [--timeout SECONDS] [--force]\n  nofax doctor\n  nofax test\n  nofax pending [--limit N]\n  nofax request-status REQUEST_ID\n  nofax notify [--title TITLE] MESSAGE...\n  nofax approve [--title TITLE] MESSAGE...\n  nofax choice [--title TITLE] --option VALUE [--option VALUE...] MESSAGE...\n  nofax refine [--title TITLE] MESSAGE...\n  nofax mcp\n  nofax config [--show-topic]\n  nofax hook-config <claude|codex|gemini>\n  nofax hook claude\n  nofax hook codex\n  nofax hook gemini\n\nEnvironment:\n  NOFAX_HOME   Override ~/.nofax\n`;
 
 const PACKAGE_JSON_URL = new URL('../package.json', import.meta.url);
 const MAX_HOOK_STDIN_BYTES = 1024 * 1024;
@@ -74,6 +74,16 @@ function parseArgs(args, allowedFlags = []) {
     if (value === '--show-topic') {
       if (!allowedFlags.includes(value)) throw new Error(`NOFAX_UNKNOWN_FLAG:${value}`);
       flags.showTopic = true;
+      continue;
+    }
+    if (value === '--option') {
+      if (!allowedFlags.includes(value)) throw new Error('NOFAX_UNKNOWN_FLAG:--option');
+      const next = args[index + 1];
+      if (next === undefined || next.startsWith('--')) throw new Error('NOFAX_FLAG_VALUE:--option');
+      flags.options ??= [];
+      if (flags.options.length >= 3) throw new Error('NOFAX_CHOICE_LIMIT');
+      flags.options.push(next);
+      index += 1;
       continue;
     }
     if (['--title', '--server', '--topic', '--timeout', '--limit'].includes(value)) {
@@ -277,6 +287,7 @@ export async function runCli(args, overrides = {}) {
     initConfigImpl: overrides.initConfigImpl ?? initConfig,
     loadConfigImpl: overrides.loadConfigImpl ?? loadConfig,
     requestApprovalImpl: overrides.requestApprovalImpl ?? requestApproval,
+    requestChoiceImpl: overrides.requestChoiceImpl ?? requestChoice,
     requestRefinementImpl: overrides.requestRefinementImpl ?? requestRefinement,
     sendNotificationImpl: overrides.sendNotificationImpl ?? sendNotification,
     listPendingRequestsImpl: overrides.listPendingRequestsImpl ?? listPendingRequests,
@@ -456,6 +467,30 @@ export async function runCli(args, overrides = {}) {
       if (result.decision === 'allow') return 0;
       if (result.decision === 'deny') return 2;
       return result.decision === 'timeout' ? 3 : 1;
+    }
+
+    if (command === 'choice') {
+      const { flags, positionals } = parseArgs(args.slice(1), ['--title', '--option']);
+      if (positionals.length === 0) throw new Error('NOFAX_MESSAGE_REQUIRED');
+      const options = flags.options ?? [];
+      const allowed = normalizeOptions(options).map(({ value }) => value);
+      if (allowed.length === 0) throw new Error('NOFAX_CHOICE_LIMIT');
+      if (allowed.includes('timeout')) throw new Error('NOFAX_CHOICE_TIMEOUT_RESERVED');
+      const config = await deps.loadConfigImpl({ env: deps.env });
+      const result = await deps.requestChoiceImpl({
+        config,
+        title: flags.title ?? 'Nofax choice',
+        message: positionals.join(' '),
+        options
+      });
+      if (result?.decision === 'timeout') {
+        writeJson(deps.stdout, { status: 'timeout' });
+        return 3;
+      }
+      if (!allowed.includes(result?.decision)) throw new Error('NOFAX_CHOICE_RESPONSE_INVALID');
+      // Choices do not grant approval, even when a caller names one "allow".
+      writeJson(deps.stdout, { status: 'selected', choice: result.decision });
+      return 0;
     }
 
     if (command === 'refine') {

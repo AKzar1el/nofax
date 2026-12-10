@@ -101,6 +101,7 @@ must use the existing explicit decision workflow.
 ```bash
 nofax notify --title "Build finished" "All tests passed"
 nofax approve --title "Deploy?" "Release 1.4.0 is ready"
+nofax choice --title "Build failed" --option "Retry" --option "Skip" "What should happen next?"
 nofax refine --title "Refine draft" "Tell me what to change"
 ```
 
@@ -119,6 +120,17 @@ or:
 If the request is still pending, times out, disconnects, or hits a transport error, Nofax never converts that condition into approval.
 
 For scripts using `nofax approve`, exit status `0` means explicit **allow**, `2` means explicit **deny**, `3` means **timeout**, and `1` means an error or unrecognized decision. The terminal JSON `decision` remains unchanged. Never treat a denied request as successful based solely on receipt of a response.
+
+Use `nofax choice` for one to three explicit phone actions without needing an MCP
+client. Repeat `--option` for each distinct choice (up to 80 characters per
+value; keep labels short enough for phone display). The value `timeout` is
+reserved. Exit code `0` returns JSON such as
+`{"status":"selected","choice":"Retry"}`, code `3` returns
+`{"status":"timeout"}`, and code `1` indicates an error. A choice is not
+an approval, even if its value is named `allow` or `deny`; branch on the
+exact returned choice and obtain a separate explicit approval when required.
+This is a blocking local command, not a durable MCP request or a remote
+Worker capability.
 
 **ntfy client compatibility:** On iOS, the ntfy app may leave an HTTP action notification visible after you tap Allow or Deny, even when the action requests `clear: true` ([upstream ntfy issue #1728](https://github.com/binwiederhier/ntfy/issues/1728)). A still-visible notification does not prove whether Nofax recorded a decision: rely on Nofax's terminal `allow`/`deny` response or pending/timeout state, not on whether the notification disappears. If you use the ntfy web app instead of the mobile app, HTTP action buttons in notifications are supported in Chrome, Edge, and Opera but not Firefox or Safari; cross-origin callbacks also need the target server to allow CORS ([ntfy web-app support](https://docs.ntfy.sh/subscribe/web/)).
 
