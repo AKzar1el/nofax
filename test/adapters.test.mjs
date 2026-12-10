@@ -119,6 +119,49 @@ test('permission adapters reject blank or malformed tool names without requestin
   assert.equal(approvals, 0);
 });
 
+test('permission adapters reject inherited or accessor-backed approval context without reading getters', async () => {
+  const cases = [
+    [handleClaudePermissionRequest, claudeInput, 'CLAUDE'],
+    [handleCodexPermissionRequest, codexInput, 'CODEX'],
+    [handleGeminiHook, { ...codexInput, hook_event_name: 'BeforeTool' }, 'GEMINI']
+  ];
+  let getterReads = 0;
+  let approvals = 0;
+  const options = { config, requestApprovalImpl: async () => { approvals += 1; return { decision: 'allow' }; } };
+  for (const [handler, input, adapter] of cases) {
+    for (const [field, suffix] of [['hook_event_name', 'EVENT'], ['tool_name', 'TOOL'], ['cwd', 'CONTEXT'], ['tool_input', 'CONTEXT']]) {
+      const inherited = { ...input };
+      delete inherited[field];
+      Object.setPrototypeOf(inherited, { [field]: input[field] });
+      const accessor = { ...input };
+      Object.defineProperty(accessor, field, { get() { getterReads += 1; return input[field]; } });
+      const error = new RegExp(`NOFAX_${adapter}_${suffix}`);
+      await assert.rejects(() => handler(inherited, options), error);
+      await assert.rejects(() => handler(accessor, options), error);
+    }
+  }
+  assert.equal(getterReads, 0);
+  assert.equal(approvals, 0);
+});
+
+test('permission adapters accept own data fields on null-prototype hook envelopes', async () => {
+  const cases = [
+    [handleClaudePermissionRequest, claudeInput],
+    [handleCodexPermissionRequest, codexInput],
+    [handleGeminiHook, { ...codexInput, hook_event_name: 'BeforeTool' }]
+  ];
+  for (const [handler, input] of cases) {
+    const seen = [];
+    await handler(Object.assign(Object.create(null), input), {
+      config,
+      requestApprovalImpl: async (request) => { seen.push(request); return { decision: 'deny' }; }
+    });
+    assert.equal(seen.length, 1);
+    assert.match(seen[0].message, /Tool: Bash/);
+    assert.match(seen[0].message, /npm test/);
+  }
+});
+
 test('Gemini adapter forwards Notification events without pretending to approve them', async () => {
   const sent = [];
   const result = await handleGeminiNotification({

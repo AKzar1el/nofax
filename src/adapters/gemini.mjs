@@ -1,11 +1,12 @@
 import { buildAgentSummary, redactAndBound } from '../protocol.mjs';
 import { requestApproval, sendNotification } from '../ntfy.mjs';
+import { readHookEvent, readPermissionContext } from './permission-input.mjs';
 
 export async function handleGeminiNotification(input, {
   config,
   sendNotificationImpl = sendNotification
 } = {}) {
-  if (!input || input.hook_event_name !== 'Notification') throw new Error('NOFAX_GEMINI_EVENT');
+  if (readHookEvent(input, 'NOFAX_GEMINI_EVENT') !== 'Notification') throw new Error('NOFAX_GEMINI_EVENT');
   const type = typeof input.notification_type === 'string' && input.notification_type
     ? input.notification_type
     : 'Notification';
@@ -27,8 +28,8 @@ export async function handleGeminiHook(input, {
   sendNotificationImpl = sendNotification,
   onError = () => {}
 } = {}) {
-  if (!input || typeof input.hook_event_name !== 'string') throw new Error('NOFAX_GEMINI_EVENT');
-  if (input.hook_event_name === 'Notification') {
+  const event = readHookEvent(input, 'NOFAX_GEMINI_EVENT');
+  if (event === 'Notification') {
     try {
       return await handleGeminiNotification(input, { config, sendNotificationImpl });
     } catch (error) {
@@ -36,18 +37,16 @@ export async function handleGeminiHook(input, {
       return {};
     }
   }
-  if (input.hook_event_name !== 'BeforeTool') throw new Error('NOFAX_GEMINI_EVENT');
-  if (typeof input.tool_name !== 'string' || !input.tool_name.trim() || !input.tool_name.isWellFormed()) throw new Error('NOFAX_GEMINI_TOOL');
+  if (event !== 'BeforeTool') throw new Error('NOFAX_GEMINI_EVENT');
+  const context = readPermissionContext(input, 'NOFAX_GEMINI');
 
   try {
     const result = await requestApprovalImpl({
       config,
-      title: `Gemini CLI needs approval: ${redactAndBound(input.tool_name)}`,
+      title: `Gemini CLI needs approval: ${redactAndBound(context.toolName)}`,
       message: buildAgentSummary({
         source: 'Gemini CLI',
-        toolName: input.tool_name,
-        cwd: input.cwd,
-        toolInput: input.tool_input
+        ...context
       })
     });
     if (result.decision === 'allow') return { decision: 'allow' };
