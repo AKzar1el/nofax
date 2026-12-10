@@ -86,6 +86,16 @@ prints only request IDs, kinds, statuses, and creation times as JSON; it does
 not print request prompts or the ntfy subscription topic. This is a read-only
 local diagnostic, not an approval interface.
 
+If a request ID is known but no longer appears in the pending list, inspect
+its durable local status with `nofax request-status REQUEST_ID`. This prints
+JSON containing the request ID, kind, status and creation time, plus the
+resolution time when resolved. It reads only local request records and never
+contacts ntfy, sends a notification, exposes the decision or refinement text,
+or modifies request state. Exit code `0` means the record was read successfully;
+missing or invalid records return `1`. A resolved request may have been denied:
+neither this command's exit code nor its status grants approval. MCP callers
+must use the existing explicit decision workflow.
+
 ### 4. Use it
 
 ```bash

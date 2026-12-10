@@ -1,14 +1,14 @@
 import { readFile } from 'node:fs/promises';
 import { initConfig, isLegacyRepeatedTopic, loadConfig } from './config.mjs';
 import { requestApproval, requestRefinement, sendNotification } from './ntfy.mjs';
-import { listPendingRequests } from './requests.mjs';
+import { listPendingRequests, loadRequest } from './requests.mjs';
 import { handleClaudePermissionRequest } from './adapters/claude.mjs';
 import { handleCodexPermissionRequest } from './adapters/codex.mjs';
 import { handleGeminiHook } from './adapters/gemini.mjs';
 import { redactDiagnosticSecrets } from './protocol.mjs';
 import { isExactDecimalNumber, parseUniqueEnvelope } from './json-envelope.mjs';
 
-const HELP = `nofax - remote approvals and notifications for coding agents\n\nUsage:\n  nofax --version\n  nofax init [--server URL] [--topic TOPIC] [--timeout SECONDS] [--force]\n  nofax doctor\n  nofax test\n  nofax pending [--limit N]\n  nofax notify [--title TITLE] MESSAGE...\n  nofax approve [--title TITLE] MESSAGE...\n  nofax refine [--title TITLE] MESSAGE...\n  nofax mcp\n  nofax config [--show-topic]\n  nofax hook claude\n  nofax hook codex\n  nofax hook gemini\n\nEnvironment:\n  NOFAX_HOME   Override ~/.nofax\n`;
+const HELP = `nofax - remote approvals and notifications for coding agents\n\nUsage:\n  nofax --version\n  nofax init [--server URL] [--topic TOPIC] [--timeout SECONDS] [--force]\n  nofax doctor\n  nofax test\n  nofax pending [--limit N]\n  nofax request-status REQUEST_ID\n  nofax notify [--title TITLE] MESSAGE...\n  nofax approve [--title TITLE] MESSAGE...\n  nofax refine [--title TITLE] MESSAGE...\n  nofax mcp\n  nofax config [--show-topic]\n  nofax hook claude\n  nofax hook codex\n  nofax hook gemini\n\nEnvironment:\n  NOFAX_HOME   Override ~/.nofax\n`;
 
 const PACKAGE_JSON_URL = new URL('../package.json', import.meta.url);
 const MAX_HOOK_STDIN_BYTES = 1024 * 1024;
@@ -253,6 +253,7 @@ export async function runCli(args, overrides = {}) {
     requestRefinementImpl: overrides.requestRefinementImpl ?? requestRefinement,
     sendNotificationImpl: overrides.sendNotificationImpl ?? sendNotification,
     listPendingRequestsImpl: overrides.listPendingRequestsImpl ?? listPendingRequests,
+    loadRequestImpl: overrides.loadRequestImpl ?? loadRequest,
     runMcpServerImpl: overrides.runMcpServerImpl ?? (async () => {
       const { runMcpServer } = await import('./mcp-server.mjs');
       await runMcpServer();
@@ -371,6 +372,22 @@ export async function runCli(args, overrides = {}) {
       deps.stdout.write(`${JSON.stringify({ requests: requests.map(({ requestId, kind, status, createdAt }) => ({
         requestId, kind, status, createdAt
       })) })}\n`);
+      return 0;
+    }
+
+    if (command === 'request-status') {
+      const { positionals } = parseArgs(args.slice(1));
+      if (positionals.length === 0) throw new Error('NOFAX_REQUEST_ID_REQUIRED');
+      const [id, ...rest] = positionals;
+      rejectUnexpectedArgs(rest);
+      const { requestId, kind, status, createdAt, resolvedAt } =
+        await deps.loadRequestImpl({ env: deps.env, requestId: id });
+      // Resolution is not synonymous with approval. Keep this diagnostic
+      // metadata-only, including for private choices and refinements.
+      writeJson(deps.stdout, { request: {
+        requestId, kind, status, createdAt,
+        ...(status === 'resolved' ? { resolvedAt } : {})
+      } });
       return 0;
     }
     if (command === 'test') {
