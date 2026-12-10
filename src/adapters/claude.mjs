@@ -1,6 +1,6 @@
 import { buildAgentSummary, redactAndBound } from '../protocol.mjs';
 import { requestApproval } from '../ntfy.mjs';
-import { readHookEvent, readPermissionContext } from './permission-input.mjs';
+import { readApprovalDecision, readHookEvent, readPermissionContext } from './permission-input.mjs';
 
 export async function handleClaudePermissionRequest(input, {
   config,
@@ -18,7 +18,8 @@ export async function handleClaudePermissionRequest(input, {
         ...context
       })
     });
-    if (result.decision === 'allow') {
+    const decision = readApprovalDecision(result);
+    if (decision === 'allow') {
       return {
         hookSpecificOutput: {
           hookEventName: 'PermissionRequest',
@@ -26,7 +27,7 @@ export async function handleClaudePermissionRequest(input, {
         }
       };
     }
-    if (result.decision === 'deny') {
+    if (decision === 'deny') {
       return {
         hookSpecificOutput: {
           hookEventName: 'PermissionRequest',

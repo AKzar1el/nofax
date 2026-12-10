@@ -101,6 +101,33 @@ test('adapters reject the wrong hook event type', async () => {
   await assert.rejects(() => handleCodexPermissionRequest({ ...codexInput, hook_event_name: 'Stop' }, { config }), /NOFAX_CODEX_EVENT/);
 });
 
+test('permission adapters require an own data-property decision in the approval result', async () => {
+  const cases = [
+    [handleClaudePermissionRequest, claudeInput, null],
+    [handleCodexPermissionRequest, codexInput, null],
+    [handleGeminiHook, { ...codexInput, hook_event_name: 'BeforeTool' }, { decision: 'ask' }]
+  ];
+  let getterReads = 0;
+  for (const [handler, input, fallback] of cases) {
+    for (const decision of ['allow', 'deny']) {
+      const accessor = Object.defineProperty({}, 'decision', {
+        get() { getterReads += 1; return decision; }
+      });
+      const invalid = [Object.create({ decision }), accessor, Object.assign([], { decision })];
+      for (const result of invalid) {
+        assert.deepEqual(await handler(input, {
+          config,
+          requestApprovalImpl: async () => result
+        }), fallback);
+      }
+      const explicit = Object.assign(Object.create(null), { decision });
+      const result = await handler(input, { config, requestApprovalImpl: async () => explicit });
+      assert.equal(result.hookSpecificOutput?.decision.behavior ?? result.decision, decision);
+    }
+  }
+  assert.equal(getterReads, 0);
+});
+
 test('permission adapters reject blank or malformed tool names without requesting approval', async () => {
   const cases = [
     [handleClaudePermissionRequest, claudeInput, /NOFAX_CLAUDE_TOOL/],

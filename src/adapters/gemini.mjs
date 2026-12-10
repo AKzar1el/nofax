@@ -1,6 +1,6 @@
 import { buildAgentSummary, redactAndBound } from '../protocol.mjs';
 import { requestApproval, sendNotification } from '../ntfy.mjs';
-import { readHookEvent, readPermissionContext } from './permission-input.mjs';
+import { readApprovalDecision, readHookEvent, readPermissionContext } from './permission-input.mjs';
 
 export async function handleGeminiNotification(input, {
   config,
@@ -49,8 +49,9 @@ export async function handleGeminiHook(input, {
         ...context
       })
     });
-    if (result.decision === 'allow') return { decision: 'allow' };
-    if (result.decision === 'deny') {
+    const decision = readApprovalDecision(result);
+    if (decision === 'allow') return { decision: 'allow' };
+    if (decision === 'deny') {
       return { decision: 'deny', reason: 'Denied remotely via Nofax.' };
     }
     return { decision: 'ask' };
