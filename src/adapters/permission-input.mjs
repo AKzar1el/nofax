@@ -15,6 +15,15 @@ export function readApprovalDecision(result) {
   return readHookField(result, 'decision', 'NOFAX_HOOK_DECISION');
 }
 
+export function readNotificationContext(input) {
+  const error = 'NOFAX_GEMINI_NOTIFICATION_CONTEXT';
+  return {
+    type: readHookField(input, 'notification_type', error, true),
+    message: readHookField(input, 'message', error, true),
+    details: readHookField(input, 'details', error, true)
+  };
+}
+
 export function readPermissionContext(input, prefix) {
   // The approval title and summary must describe the same explicit input.
   // Do not invoke accessors or accept inherited approval context.
