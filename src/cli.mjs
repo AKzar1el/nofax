@@ -8,7 +8,7 @@ import { handleGeminiHook } from './adapters/gemini.mjs';
 import { redactDiagnosticSecrets } from './protocol.mjs';
 import { isExactDecimalNumber, parseUniqueEnvelope } from './json-envelope.mjs';
 
-const HELP = `nofax - remote approvals and notifications for coding agents\n\nUsage:\n  nofax --version\n  nofax init [--server URL] [--topic TOPIC] [--timeout SECONDS] [--force]\n  nofax doctor\n  nofax test\n  nofax pending [--limit N]\n  nofax request-status REQUEST_ID\n  nofax notify [--title TITLE] MESSAGE...\n  nofax approve [--title TITLE] MESSAGE...\n  nofax refine [--title TITLE] MESSAGE...\n  nofax mcp\n  nofax config [--show-topic]\n  nofax hook claude\n  nofax hook codex\n  nofax hook gemini\n\nEnvironment:\n  NOFAX_HOME   Override ~/.nofax\n`;
+const HELP = `nofax - remote approvals and notifications for coding agents\n\nUsage:\n  nofax --version\n  nofax init [--server URL] [--topic TOPIC] [--timeout SECONDS] [--force]\n  nofax doctor\n  nofax test\n  nofax pending [--limit N]\n  nofax request-status REQUEST_ID\n  nofax notify [--title TITLE] MESSAGE...\n  nofax approve [--title TITLE] MESSAGE...\n  nofax refine [--title TITLE] MESSAGE...\n  nofax mcp\n  nofax config [--show-topic]\n  nofax hook-config <claude|codex|gemini>\n  nofax hook claude\n  nofax hook codex\n  nofax hook gemini\n\nEnvironment:\n  NOFAX_HOME   Override ~/.nofax\n`;
 
 const PACKAGE_JSON_URL = new URL('../package.json', import.meta.url);
 const MAX_HOOK_STDIN_BYTES = 1024 * 1024;
@@ -169,6 +169,33 @@ async function readStdin(stdinText, stdinStream = process.stdin) {
 
 function writeJson(stream, value) {
   stream.write(`${JSON.stringify(value)}\n`);
+}
+
+function hookConfigPreview(adapter, timeoutSeconds) {
+  const command = { type: 'command', command: `nofax hook ${adapter}` };
+  if (adapter === 'gemini') {
+    // Include 15s publish, 5s confirmation and 10s startup/scheduling headroom.
+    const timeout = timeoutSeconds * 1000 + 30_000;
+    return { hooks: {
+      BeforeTool: [{
+        matcher: 'run_shell_command|write_file|replace',
+        hooks: [{ name: 'nofax-approval', ...command, timeout }]
+      }],
+      Notification: [{
+        matcher: 'ToolPermission',
+        hooks: [{ name: 'nofax-notification', ...command }]
+      }]
+    } };
+  }
+  return { hooks: {
+    PermissionRequest: [{
+      matcher: '.*',
+      hooks: [{
+        ...command,
+        ...(adapter === 'codex' ? { statusMessage: 'Waiting for Nofax approval' } : {})
+      }]
+    }]
+  } };
 }
 
 function assertRepresentableHookValues(input) {
@@ -455,6 +482,30 @@ export async function runCli(args, overrides = {}) {
     if (command === 'mcp') {
       rejectUnexpectedArgs(args.slice(1));
       await deps.runMcpServerImpl();
+      return 0;
+    }
+
+    if (command === 'hook-config') {
+      const { positionals } = parseArgs(args.slice(1));
+      const [adapter, ...rest] = positionals;
+      if (!adapter) throw new Error('NOFAX_HOOK_REQUIRED');
+      rejectUnexpectedArgs(rest);
+      if (!['claude', 'codex', 'gemini'].includes(adapter)) {
+        throw new Error('NOFAX_HOOK_UNSUPPORTED');
+      }
+      let config;
+      try {
+        config = await rawLoadConfig({ env: deps.env });
+      } catch (error) {
+        // The preview must not disclose configuration contents or filesystem paths.
+        throw new Error(error?.message === 'NOFAX_NOT_INITIALIZED'
+          ? 'NOFAX_NOT_INITIALIZED: run nofax init'
+          : 'NOFAX_CONFIG_UNAVAILABLE: run nofax doctor');
+      }
+      if (isLegacyRepeatedTopic(config.topic)) {
+        throw new Error('NOFAX_LEGACY_TOPIC_ROTATION_REQUIRED: run nofax init --force');
+      }
+      deps.stdout.write(`${JSON.stringify(hookConfigPreview(adapter, config.timeoutSeconds), null, 2)}\n`);
       return 0;
     }
 

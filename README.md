@@ -216,6 +216,25 @@ If the initial phone notification has an uncertain delivery outcome (for example
 
 ## Agent integrations
 
+After running `nofax init`, preview the documented hook settings for your agent:
+
+```bash
+nofax hook-config claude
+nofax hook-config codex
+nofax hook-config gemini
+```
+
+Each command prints JSON for review and manual merging into the corresponding
+settings file below. It does not install hooks, edit settings, send notifications,
+or expose your notification topic or server. Review the matcher, preserve your
+existing hooks, and keep the agent's native permission and trust controls enabled.
+For Codex, follow the reviewer and hook-trust guidance below before enabling the
+previewed hook. Gemini's preview budgets the saved Nofax decision timeout plus
+30 seconds for publishing, confirmation and startup; regenerate it after changing
+that timeout. Run the preview with the same Nofax configuration (including
+`NOFAX_HOME`, if set) that the hook process will use. Missing or invalid local
+configuration produces no snippet; use `nofax doctor` for recovery guidance.
+
 ### Claude Code
 
 Use Nofax as a local `PermissionRequest` hook in `~/.claude/settings.json`:
