@@ -85,11 +85,14 @@ function validateTimestamp(value: unknown, name: string): number {
 
 function validateAllowed(value: unknown): string[] {
   if (!Array.isArray(value) || value.length < 1 || value.length > 3) throw new Error("NOFAX_REQUEST_ALLOWED_INVALID");
-  // Match local storage: persist only bounded, own indexed decisions, not
-  // inherited slots or values supplied by a caller-controlled iterator.
+  // Match local storage: persist only bounded, own indexed data properties,
+  // not inherited slots, getters or values from a caller-controlled iterator.
   const allowed = Array.from({ length: value.length }, (_, index) => {
-    if (!Object.hasOwn(value, index)) throw new Error("NOFAX_REQUEST_ALLOWED_INVALID");
-    const item = value[index];
+    const descriptor = Object.getOwnPropertyDescriptor(value, index);
+    if (!descriptor || !Object.hasOwn(descriptor, "value")) {
+      throw new Error("NOFAX_REQUEST_ALLOWED_INVALID");
+    }
+    const item = descriptor.value;
     if (typeof item !== "string" || !item.trim() || item.length > 80 || !isWellFormedText(item)) {
       throw new Error("NOFAX_REQUEST_ALLOWED_INVALID");
     }
