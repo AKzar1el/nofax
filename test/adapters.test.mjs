@@ -136,7 +136,9 @@ test('permission adapters reject blank or malformed tool names without requestin
   ];
   let approvals = 0;
   for (const [handler, input, error] of cases) {
-    for (const tool_name of ['', ' \t\r\n', '\u00a0\u3000', '\ud800']) {
+    for (const tool_name of ['', ' \t\r\n', '\u00a0\u3000', '\ud800',
+      '\u200b', '\u2800', '\u115f\u1160\u3164\uffa0', '\u0000\u007f',
+      '\ufff9\ufffa\ufffb', ' \u200b\u2800\t']) {
       await assert.rejects(() => handler({ ...input, tool_name }, {
         config,
         requestApprovalImpl: async () => { approvals += 1; return { decision: 'allow' }; }
@@ -144,6 +146,24 @@ test('permission adapters reject blank or malformed tool names without requestin
     }
   }
   assert.equal(approvals, 0);
+});
+
+test('permission adapters preserve meaningful tool names with visible control diagnostics', async () => {
+  const cases = [
+    [handleClaudePermissionRequest, claudeInput],
+    [handleCodexPermissionRequest, codexInput],
+    [handleGeminiHook, { hook_event_name: 'BeforeTool' }]
+  ];
+  for (const [handler, input] of cases) {
+    const seen = [];
+    await handler({ ...input, tool_name: 'Bash\u200b' }, {
+      config,
+      requestApprovalImpl: async (request) => { seen.push(request); return { decision: 'deny' }; }
+    });
+    assert.equal(seen.length, 1);
+    assert.ok(seen[0].title.includes('Bash\\u200b'));
+    assert.ok(seen[0].message.includes('Bash\\u200b'));
+  }
 });
 
 test('permission adapters reject inherited or accessor-backed approval context without reading getters', async () => {
