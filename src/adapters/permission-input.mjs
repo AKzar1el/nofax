@@ -10,6 +10,11 @@ export function readHookEvent(input, errorCode) {
   return readHookField(input, 'hook_event_name', errorCode);
 }
 
+export function readApprovalDecision(result) {
+  // Only an explicit data property can authorize a native hook decision.
+  return readHookField(result, 'decision', 'NOFAX_HOOK_DECISION');
+}
+
 export function readPermissionContext(input, prefix) {
   // The approval title and summary must describe the same explicit input.
   // Do not invoke accessors or accept inherited approval context.
