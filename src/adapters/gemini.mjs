@@ -1,22 +1,23 @@
 import { buildAgentSummary, redactAndBound } from '../protocol.mjs';
 import { requestApproval, sendNotification } from '../ntfy.mjs';
-import { readApprovalDecision, readHookEvent, readPermissionContext } from './permission-input.mjs';
+import { readApprovalDecision, readHookEvent, readNotificationContext, readPermissionContext } from './permission-input.mjs';
 
 export async function handleGeminiNotification(input, {
   config,
   sendNotificationImpl = sendNotification
 } = {}) {
   if (readHookEvent(input, 'NOFAX_GEMINI_EVENT') !== 'Notification') throw new Error('NOFAX_GEMINI_EVENT');
-  const type = typeof input.notification_type === 'string' && input.notification_type
-    ? input.notification_type
+  const context = readNotificationContext(input);
+  const type = typeof context.type === 'string' && context.type
+    ? context.type
     : 'Notification';
   await sendNotificationImpl({
     config,
     title: `Gemini CLI: ${redactAndBound(type)}`,
     message: buildAgentSummary({
       source: 'Gemini CLI',
-      message: typeof input.message === 'string' ? input.message : 'Gemini CLI needs attention.',
-      toolInput: input.details
+      message: typeof context.message === 'string' ? context.message : 'Gemini CLI needs attention.',
+      toolInput: context.details
     })
   });
   return {};

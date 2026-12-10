@@ -220,6 +220,37 @@ test('Gemini Notification transport failure remains advisory', async () => {
   assert.deepEqual(result, {});
   assert.deepEqual(errors, ['offline']);
 });
+
+test('Gemini notifications reject inherited and accessor-backed context without invoking getters', async () => {
+  const input = { hook_event_name: 'Notification', notification_type: 'ToolPermission', message: 'Review', details: { note: 'context' } };
+  let getterReads = 0;
+  let sends = 0;
+  const errors = [];
+  const options = { config, sendNotificationImpl: async () => { sends += 1; }, onError: error => errors.push(error.message) };
+  for (const field of ['notification_type', 'message', 'details']) {
+    const inherited = { ...input };
+    delete inherited[field];
+    Object.setPrototypeOf(inherited, { [field]: input[field] });
+    const accessor = { ...input };
+    Object.defineProperty(accessor, field, { get() { getterReads += 1; return input[field]; } });
+    for (const malformed of [inherited, accessor]) {
+      await assert.rejects(() => handleGeminiNotification(malformed, options), /NOFAX_GEMINI_NOTIFICATION_CONTEXT/);
+      assert.deepEqual(await handleGeminiHook(malformed, options), {});
+    }
+  }
+  assert.equal(getterReads, 0);
+  assert.equal(sends, 0);
+  assert.deepEqual(errors, Array(6).fill('NOFAX_GEMINI_NOTIFICATION_CONTEXT'));
+});
+
+test('Gemini notifications preserve defaults for absent optional fields on null-prototype envelopes', async () => {
+  const sent = [];
+  const input = Object.assign(Object.create(null), { hook_event_name: 'Notification' });
+  assert.deepEqual(await handleGeminiNotification(input, { config, sendNotificationImpl: async request => sent.push(request) }), {});
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].title, 'Gemini CLI: Notification');
+  assert.match(sent[0].message, /Gemini CLI needs attention/);
+});
 test('Gemini BeforeTool adapter maps explicit remote allow and deny decisions', async () => {
   const input = {
     session_id: 's3',
