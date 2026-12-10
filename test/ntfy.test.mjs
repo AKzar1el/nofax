@@ -2005,6 +2005,32 @@ test('sparse choice arrays fail validation before persistence or notification de
   ]);
 });
 
+test('choice authority rejects accessors and inherited fields before publication', async () => {
+  let getterCalls = 0;
+  let sideEffects = 0;
+  const getter = () => { getterCalls += 1; return 'ship'; };
+  const indexed = [];
+  Object.defineProperty(indexed, 0, { get: getter });
+  const cases = [
+    indexed,
+    [{ get value() { return getter(); }, label: 'Ship' }],
+    [{ value: 'ship', get label() { return getter(); } }],
+    [Object.create({ value: 'ship', label: 'Ship' })]
+  ];
+  for (const options of cases) {
+    assert.throws(() => normalizeOptions(options), /NOFAX_CHOICE_INVALID/);
+    await assert.rejects(() => createRemoteRequest({
+      config, title: 'Pick', message: 'Choose', options,
+      beforePublish: async () => { sideEffects += 1; },
+      fetchImpl: async () => { sideEffects += 1; return jsonResponse({}); }
+    }), /NOFAX_CHOICE_INVALID/);
+  }
+  assert.equal(getterCalls, 0);
+  assert.equal(sideEffects, 0);
+  assert.deepEqual(normalizeOptions([Object.freeze({ value: 'hold', label: 'Hold' })]),
+    [{ value: 'hold', label: 'Hold' }]);
+});
+
 test('choice normalization and publication use only explicit indexed values', async () => {
   const options = ['hold'];
   options[Symbol.iterator] = function* () { yield 'ship'; };
