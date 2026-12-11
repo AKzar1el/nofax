@@ -283,6 +283,33 @@ that timeout. Run the preview with the same Nofax configuration (including
 `NOFAX_HOME`, if set) that the hook process will use. Missing or invalid local
 configuration produces no snippet; use `nofax doctor` for recovery guidance.
 
+After manually merging the preview, check the saved JSON without changing it:
+
+```bash
+nofax hook-config claude --check < ~/.claude/settings.json
+nofax hook-config codex --check < ~/.codex/hooks.json
+nofax hook-config gemini --check < ~/.gemini/settings.json
+```
+
+In PowerShell, for example:
+
+```powershell
+$OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+Get-Content -Raw -Encoding UTF8 ~/.gemini/settings.json | nofax.cmd hook-config gemini --check
+```
+
+The check reads at most 1 MiB from standard input. It reports the expected
+events as `matches`, `missing`, `different`, or `duplicate`. Exit code
+`0` means the exact generated entries were found once per expected event;
+`1` means attention is needed or the input/configuration was invalid.
+For Gemini this catches a stale preview timeout after a configuration change.
+Equivalent custom commands, matchers or additional fields may be reported as
+missing or different; the check intentionally does not interpret them.
+It never echoes your settings, edits files, contacts ntfy, or grants approval.
+A match is not proof that the host loaded or trusted the settings, that other
+hooks are safe, or that the phone can respond. Keep native permission controls
+enabled and use the explicit round-trip test separately.
+
 ### Claude Code
 
 Use Nofax as a local `PermissionRequest` hook in `~/.claude/settings.json`:
