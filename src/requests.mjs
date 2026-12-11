@@ -11,7 +11,7 @@ const KINDS = new Set(['approval', 'choice', 'refinement']);
 const STATUSES = new Set(['pending', 'resolved']);
 const MAX_REQUEST_RECORD_BYTES = 64 * 1024;
 
-function validateRequestId(value) {
+export function validateRequestId(value) {
   if (typeof value !== 'string' || !REQUEST_ID.test(value)) throw new Error('NOFAX_REQUEST_ID_INVALID');
   return value;
 }
