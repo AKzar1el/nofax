@@ -3,13 +3,14 @@ import { isDeepStrictEqual } from 'node:util';
 import { initConfig, isLegacyRepeatedTopic, loadConfig } from './config.mjs';
 import { normalizeOptions, requestApproval, requestChoice, requestRefinement, sendNotification } from './ntfy.mjs';
 import { listPendingRequests, listRequestHistory, loadRequest } from './requests.mjs';
+import { createMcpToolHandlers } from './mcp-tools.mjs';
 import { handleClaudePermissionRequest } from './adapters/claude.mjs';
 import { handleCodexPermissionRequest } from './adapters/codex.mjs';
 import { handleGeminiHook } from './adapters/gemini.mjs';
 import { redactDiagnosticSecrets } from './protocol.mjs';
 import { isExactDecimalNumber, parseUniqueEnvelope } from './json-envelope.mjs';
 
-const HELP = `nofax - remote approvals and notifications for coding agents\n\nUsage:\n  nofax --version\n  nofax init [--server URL] [--topic TOPIC] [--timeout SECONDS] [--force]\n  nofax doctor\n  nofax test [--round-trip]\n  nofax pending [--limit N]\n  nofax request-status REQUEST_ID\n  nofax request-history [--limit N]\n  nofax notify [--title TITLE] MESSAGE...\n  nofax approve [--title TITLE] MESSAGE...\n  nofax choice [--title TITLE] --option VALUE [--option VALUE...] MESSAGE...\n  nofax refine [--title TITLE] MESSAGE...\n  nofax mcp\n  nofax config [--show-topic]\n  nofax hook-config <claude|codex|gemini> [--check]\n  nofax hook claude\n  nofax hook codex\n  nofax hook gemini\n\nEnvironment:\n  NOFAX_HOME   Override ~/.nofax\n`;
+const HELP = `nofax - remote approvals and notifications for coding agents\n\nUsage:\n  nofax --version\n  nofax init [--server URL] [--topic TOPIC] [--timeout SECONDS] [--force]\n  nofax doctor\n  nofax test [--round-trip]\n  nofax pending [--limit N]\n  nofax request-status REQUEST_ID\n  nofax request-history [--limit N]\n  nofax request-wait REQUEST_ID [--wait-seconds N]\n  nofax notify [--title TITLE] MESSAGE...\n  nofax approve [--title TITLE] MESSAGE...\n  nofax choice [--title TITLE] --option VALUE [--option VALUE...] MESSAGE...\n  nofax refine [--title TITLE] MESSAGE...\n  nofax mcp\n  nofax config [--show-topic]\n  nofax hook-config <claude|codex|gemini> [--check]\n  nofax hook claude\n  nofax hook codex\n  nofax hook gemini\n\nEnvironment:\n  NOFAX_HOME   Override ~/.nofax\n`;
 
 const PACKAGE_JSON_URL = new URL('../package.json', import.meta.url);
 const MAX_HOOK_STDIN_BYTES = 1024 * 1024;
@@ -99,7 +100,7 @@ function parseArgs(args, allowedFlags = []) {
       index += 1;
       continue;
     }
-    if (['--title', '--server', '--topic', '--timeout', '--limit'].includes(value)) {
+    if (['--title', '--server', '--topic', '--timeout', '--limit', '--wait-seconds'].includes(value)) {
       if (!allowedFlags.includes(value)) throw new Error(`NOFAX_UNKNOWN_FLAG:${value}`);
       const key = value.slice(2);
       if (Object.hasOwn(flags, key)) throw new Error(`NOFAX_DUPLICATE_FLAG:${value}`);
@@ -339,6 +340,8 @@ export async function runCli(args, overrides = {}) {
     listPendingRequestsImpl: overrides.listPendingRequestsImpl ?? listPendingRequests,
     listRequestHistoryImpl: overrides.listRequestHistoryImpl ?? listRequestHistory,
     loadRequestImpl: overrides.loadRequestImpl ?? loadRequest,
+    waitForResponseImpl: overrides.waitForResponseImpl ?? ((input) =>
+      createMcpToolHandlers({ env: overrides.env ?? process.env }).waitForResponse(input, { includeKind: true })),
     runMcpServerImpl: overrides.runMcpServerImpl ?? (async () => {
       const { runMcpServer } = await import('./mcp-server.mjs');
       await runMcpServer();
@@ -477,6 +480,45 @@ export async function runCli(args, overrides = {}) {
       } });
       return 0;
     }
+    if (command === 'request-wait') {
+      const { flags, positionals } = parseArgs(args.slice(1), ['--wait-seconds']);
+      if (positionals.length === 0) throw new Error('NOFAX_REQUEST_ID_REQUIRED');
+      const [requestId, ...rest] = positionals;
+      rejectUnexpectedArgs(rest);
+      const waitSeconds = flags['wait-seconds'] === undefined ? 240 : parseIntegerFlag(flags['wait-seconds']);
+      if (!Number.isInteger(waitSeconds) || waitSeconds < 1 || waitSeconds > 240) {
+        throw new Error('NOFAX_MCP_WAIT_SECONDS_INVALID');
+      }
+      const result = await deps.waitForResponseImpl({ requestId, waitSeconds });
+      if (result.requestId !== requestId || !['approval', 'choice', 'refinement'].includes(result.kind)) {
+        throw new Error('NOFAX_REQUEST_RESPONSE_INVALID');
+      }
+      if (result.status === 'pending' && result.mustWait === true) {
+        writeJson(deps.stdout, {
+          status: 'pending', requestId, kind: result.kind, mustWait: true,
+          instruction: `Do not infer approval or resend the request. Repeat nofax request-wait ${requestId} --wait-seconds ${waitSeconds} until a terminal response is recorded.`
+        });
+        return 3;
+      }
+      if (result.status !== 'resolved' || typeof result.decision !== 'string' || !result.decision) {
+        throw new Error('NOFAX_REQUEST_RESPONSE_INVALID');
+      }
+      const approval = result.kind === 'approval';
+      if (approval && !['allow', 'deny', 'refine'].includes(result.decision)) {
+        throw new Error('NOFAX_REQUEST_RESPONSE_INVALID');
+      }
+      writeJson(deps.stdout, {
+        status: 'resolved', requestId, kind: result.kind, decision: result.decision,
+        ...(result.text === undefined ? {} : { text: result.text }),
+        ...(result.confirmationStatus === undefined ? {} : { confirmationStatus: result.confirmationStatus }),
+        instruction: `${result.instruction} Match this ID to the original request; never reuse a decision for a different action.`
+      });
+      // Only a terminal approval of this exact request can return success.
+      if (approval && result.decision === 'allow') return 0;
+      if (approval && result.decision === 'deny') return 2;
+      return 4;
+    }
+
     if (command === 'test') {
       const { flags, positionals } = parseArgs(args.slice(1), ['--round-trip']);
       rejectUnexpectedArgs(positionals);

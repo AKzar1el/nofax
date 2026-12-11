@@ -121,6 +121,27 @@ accepted range is 1–100. It never contacts ntfy or changes request state.
 Resolved does not mean approved, and an empty history is not proof that no
 notification was sent: blocking CLI requests are not durable MCP requests.
 
+If an agent or MCP client was interrupted, recover the original durable
+request ID using the history and resume its existing wait from a terminal:
+
+```bash
+nofax request-wait REQUEST_ID --wait-seconds 30
+```
+
+Replace `REQUEST_ID` with the exact ID of the original request. The wait is
+bounded to 1-240 seconds (default 240), does not create or resend an approval
+request, and uses the existing local durable response transport. It may send
+a best-effort confirmation when it first records a human response. A pending
+result (exit code 3) means repeat the wait for the same ID; it never grants
+permission. Exit codes: 0 = explicit approval allow, 2 = explicit approval
+deny, 4 = resolved choice or refinement (not approval), 1 = error. JSON
+includes the request ID, interaction kind, status and explicit terminal
+decision, including human refinement text when applicable. Treat that
+output as private. Even a choice named `allow` is not approval. Match the ID
+to the original action and respect existing authority; a previous approval
+does not authorize a different action. For metadata only, continue using
+`request-status` or `request-history`. The remote Worker is unchanged.
+
 ### 4. Use it
 
 ```bash
