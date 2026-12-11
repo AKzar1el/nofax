@@ -55,11 +55,15 @@
     },
     {
       "name": "nofax_get_request",
-      "description": "Inspect safe metadata and terminal state for one known durable requestId without waiting. Use nofax_wait_for_response when the caller must wait for a human decision, or nofax_list_pending to recover requestIds after interruption. Secret response topics are never returned."
+      "description": "Inspect safe metadata and terminal state for one known durable requestId without waiting. Use nofax_wait_for_response when the caller must wait for a human decision, nofax_list_pending for unresolved IDs, or nofax_list_request_history to recover recent IDs after interruption. Secret response topics are never returned."
     },
     {
       "name": "nofax_list_pending",
       "description": "List a bounded set of unresolved Nofax request handles for recovery after client or conversation interruption. Secret response topics are never returned."
+    },
+    {
+      "name": "nofax_list_request_history",
+      "description": "Recover recent pending and resolved local durable request IDs after interruption, without exposing decisions, refinement text, or secret response topics. A resolved status is never approval. Match the ID to the original request before calling nofax_wait_for_response; never reuse an old decision for a different action."
     }
   ],
   "keywords": [

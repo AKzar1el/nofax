@@ -83,6 +83,13 @@ A pending request never implies approval. Timeout, malformed data, network error
 
 `nofax_wait_for_response` uses bounded waits and requires the caller to wait again while state remains pending.
 
+The local CLI and stdio MCP support metadata-only request history for recovery
+after a client interruption. `nofax_list_request_history` lists recent pending
+and resolved durable handles without decisions, refinement text, or response
+topics, including surviving terminal-only records. Match a recovered handle to
+the original request before obtaining its response. The history list grants no
+decision authority and is not exposed by the remote Worker.
+
 ## Remote Worker
 
 The optional `worker/` package uses stateless Streamable HTTP for MCP and a SQLite-backed Durable Object for existing request data.

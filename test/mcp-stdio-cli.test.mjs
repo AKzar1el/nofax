@@ -2,13 +2,39 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { readFileSync } from 'node:fs';
+import { mkdtemp, readdir, readFile, rm, unlink, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createInterface } from 'node:readline';
 import { MCP_TOOL_NAMES } from '../src/mcp-server.mjs';
+import { savePendingRequest, resolveRequest } from '../src/requests.mjs';
 
-test('packaged CLI entrypoint negotiates MCP over stdio and exposes the safe tool contract', { timeout: 20000 }, async () => {
+test('packaged CLI entrypoint negotiates MCP over stdio and recovers request IDs without authority', { timeout: 20000 }, async (t) => {
   const cli = fileURLToPath(new URL('../bin/nofax.mjs', import.meta.url));
-  const isolatedHome = fileURLToPath(new URL('./.nofax-stdio-smoke-unused', import.meta.url));
+  const isolatedHome = await mkdtemp(join(tmpdir(), 'nofax-stdio-history-'));
+  t.after(() => rm(isolatedHome, { recursive: true, force: true }));
+  const pendingId = 'nfx_aaaaaaaaaaaaaaaaaaaaaaaa';
+  const resolvedId = 'nfx_bbbbbbbbbbbbbbbbbbbbbbbb';
+  const pendingTime = '2026-09-22T00:01:00.000Z';
+  const resolvedTime = '2026-09-22T00:02:00.000Z';
+  const earlierTime = '2026-09-22T00:00:00.000Z';
+  const responseTopic = 'nofax_r_abcdefghijklmnopqrstuvwxyz123456';
+  await savePendingRequest({ home: isolatedHome, request: {
+    version: 1, requestId: pendingId, kind: 'approval', status: 'pending',
+    allowed: ['allow', 'deny'], responseTopic, createdAt: pendingTime
+  } });
+  await savePendingRequest({ home: isolatedHome, request: {
+    version: 1, requestId: resolvedId, kind: 'refinement', status: 'pending',
+    allowed: ['refine'], responseTopic, createdAt: earlierTime
+  } });
+  await resolveRequest({ home: isolatedHome, requestId: resolvedId,
+    response: { decision: 'refine', text: 'private human text' }, resolvedAt: resolvedTime });
+  const directory = join(isolatedHome, 'requests');
+  await unlink(join(directory, resolvedId + '.json'));
+  const snapshot = async () => Promise.all((await readdir(directory)).sort().map(async (name) =>
+    [name, await readFile(join(directory, name), 'utf8')]));
+  const before = await snapshot();
   const child = spawn(process.execPath, [cli, 'mcp'], {
     stdio: ['pipe', 'pipe', 'pipe'],
     windowsHide: true,
@@ -69,7 +95,32 @@ test('packaged CLI entrypoint negotiates MCP over stdio and exposes the safe too
     assert.equal(wait.annotations.readOnlyHint, false);
     const notify = listing.result.tools.find((tool) => tool.name === 'nofax_notify');
     assert.match(notify.description, /never counts as approval/);
-    // Discovery only: no tools/call, notifications, approvals, or network traffic.
+    const history = listing.result.tools.find((tool) => tool.name === 'nofax_list_request_history');
+    assert.ok(history, 'local MCP history must be discoverable');
+    assert.equal(history.annotations.readOnlyHint, true);
+    assert.equal(history.annotations.openWorldHint, false);
+    const callHistory = async (id, args) => {
+      send({ id, method: 'tools/call', params: { name: 'nofax_list_request_history', arguments: args } });
+      const response = await receive();
+      assert.equal(response.id, id);
+      return response;
+    };
+    const expected = [
+      { requestId: pendingId, kind: 'approval', status: 'pending', createdAt: pendingTime },
+      { requestId: resolvedId, kind: 'refinement', status: 'resolved', createdAt: earlierTime, resolvedAt: resolvedTime }
+    ];
+    const full = await callHistory(3, {});
+    assert.deepEqual(full.result.structuredContent, { status: 'ok', requests: expected });
+    assert.deepEqual(full.result.content, [{ type: 'text', text: JSON.stringify(full.result.structuredContent) }]);
+    const limited = await callHistory(4, { limit: 1 });
+    assert.deepEqual(limited.result.structuredContent, { status: 'ok', requests: expected.slice(0, 1) });
+    const invalid = await callHistory(5, { limit: 101 });
+    assert.ok(invalid.error || invalid.result?.isError, 'invalid limit must fail');
+    assert.deepEqual(await snapshot(), before);
+    assert.deepEqual(await readdir(isolatedHome), ['requests']);
+    await writeFile(join(directory, resolvedId + '.terminal.json'), '{invalid');
+    const corrupt = await callHistory(6, { limit: 1 });
+    assert.ok(corrupt.error || corrupt.result?.isError, 'corruption outside result limit must fail closed');
   } finally {
     child.stdin.end();
     child.kill();

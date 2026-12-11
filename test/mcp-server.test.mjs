@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import * as z from 'zod/v4';
 import { buildMcpServer, MCP_TOOL_NAMES } from '../src/mcp-server.mjs';
 
@@ -26,6 +27,16 @@ const handlers = {
       status: 'pending',
       createdAt: '2026-09-22T00:00:00.000Z'
     }]
+  }),
+  listRequestHistory: async () => ({
+    status: 'ok',
+    requests: [{
+      requestId: 'req_123456789012345678901234',
+      kind: 'approval',
+      status: 'resolved',
+      createdAt: '2026-09-22T00:00:00.000Z',
+      resolvedAt: '2026-09-22T00:01:00.000Z'
+    }]
   })
 };
 
@@ -45,7 +56,7 @@ function assertPropertyDescriptions(schema, path = 'input') {
   }
 }
 
-test('buildMcpServer registers the complete Nofax v0.2 tool surface', async () => {
+test('buildMcpServer registers the complete local Nofax tool surface', async () => {
   const server = buildMcpServer({ handlers });
   assert.ok(server.server);
   assert.deepEqual(MCP_TOOL_NAMES, [
@@ -55,9 +66,24 @@ test('buildMcpServer registers the complete Nofax v0.2 tool surface', async () =
     'nofax_request_refinement',
     'nofax_wait_for_response',
     'nofax_get_request',
-    'nofax_list_pending'
+    'nofax_list_pending',
+    'nofax_list_request_history'
   ]);
   await server.close();
+});
+
+test('desktop extension advertises the same local recovery surface', async () => {
+  const manifest = JSON.parse(await readFile(new URL('../manifest.json', import.meta.url), 'utf8'));
+  const server = buildMcpServer({ handlers });
+  try {
+    assert.deepEqual(manifest.tools.map(tool => tool.name), [...MCP_TOOL_NAMES]);
+    for (const name of ['nofax_get_request', 'nofax_list_request_history']) {
+      assert.equal(manifest.tools.find(tool => tool.name === name).description,
+        server._registeredTools[name].description);
+    }
+  } finally {
+    await server.close();
+  }
 });
 
 test('every local MCP input property explains its semantics and advertises accurate safety annotations', async () => {
@@ -87,6 +113,8 @@ test('every local MCP input property explains its semantics and advertises accur
       idempotentHint: true,
       openWorldHint: false
     });
+    assert.deepEqual(server._registeredTools.nofax_list_request_history.annotations,
+      server._registeredTools.nofax_list_pending.annotations);
   } finally {
     await server.close();
   }
@@ -104,7 +132,12 @@ test('related MCP tools advertise explicit selection guidance', async () => {
     assert.match(getRequestDescription, /without waiting/);
     assert.match(getRequestDescription, /nofax_wait_for_response/);
     assert.match(getRequestDescription, /nofax_list_pending/);
+    assert.match(getRequestDescription, /nofax_list_request_history/);
     assert.match(getRequestDescription, /Secret response topics are never returned/);
+    const historyDescription = server._registeredTools.nofax_list_request_history.description;
+    assert.match(historyDescription, /never approval/i);
+    assert.match(historyDescription, /nofax_wait_for_response/);
+    assert.match(historyDescription, /original request/i);
   } finally {
     await server.close();
   }
@@ -119,7 +152,8 @@ test('every local MCP tool advertises an object-root output contract matching st
     nofax_request_refinement: { message: 'Refine this draft' },
     nofax_wait_for_response: { requestId: 'req_123456789012345678901234' },
     nofax_get_request: { requestId: 'req_123456789012345678901234' },
-    nofax_list_pending: {}
+    nofax_list_pending: {},
+    nofax_list_request_history: {}
   };
 
   try {
@@ -129,6 +163,10 @@ test('every local MCP tool advertises an object-root output contract matching st
 
       const jsonSchema = z.toJSONSchema(tool.outputSchema);
       if (name === 'nofax_wait_for_response') assert.equal(jsonSchema.properties.confirmationStatus?.const, 'failed');
+      if (name === 'nofax_list_request_history') {
+        const fields = jsonSchema.properties.requests.items.properties;
+        assert.deepEqual(Object.keys(fields).sort(), ['createdAt', 'kind', 'requestId', 'resolvedAt', 'status']);
+      }
       assert.equal(jsonSchema.type, 'object', `${name} output schema must keep a compatibility-safe object root`);
 
       const response = await tool.handler(args[name]);

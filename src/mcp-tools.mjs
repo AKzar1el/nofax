@@ -9,6 +9,7 @@ import {
 import {
   discardPendingRequest,
   listPendingRequests,
+  listRequestHistory,
   loadRequest,
   resolveRequestWithClaim,
   savePendingRequest
@@ -143,6 +144,7 @@ export function createMcpToolHandlers(overrides = {}) {
     loadRequestImpl: overrides.loadRequestImpl ?? loadRequest,
     resolveRequestWithClaimImpl: overrides.resolveRequestWithClaimImpl ?? resolveRequestWithClaim,
     listPendingRequestsImpl: overrides.listPendingRequestsImpl ?? listPendingRequests,
+    listRequestHistoryImpl: overrides.listRequestHistoryImpl ?? listRequestHistory,
     nowImpl: overrides.nowImpl ?? Date.now,
     // Wall-clock adjustments must not extend a human-approval polling window.
     // Existing callers that inject nowImpl for tests keep their virtual clock.
@@ -338,6 +340,11 @@ export function createMcpToolHandlers(overrides = {}) {
     async listPending({ limit = 20 } = {}) {
       const requests = await deps.listPendingRequestsImpl({ home: deps.home, env: deps.env, limit });
       return { status: 'ok', requests: requests.map(publicRequest) };
+    },
+
+    async listRequestHistory({ limit = 20 } = {}) {
+      const requests = await deps.listRequestHistoryImpl({ home: deps.home, env: deps.env, limit });
+      return { status: 'ok', requests };
     }
   };
 }
