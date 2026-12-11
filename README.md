@@ -229,8 +229,19 @@ Local MCP exposes:
 - `nofax_wait_for_response`
 - `nofax_get_request`
 - `nofax_list_pending`
+- `nofax_list_request_history` (local only)
 
 Interactive requests return a durable request ID. `nofax_wait_for_response` performs a bounded wait; callers must repeat the wait while the request remains pending rather than infer approval.
+
+After an interruption, `nofax_list_pending` recovers unresolved request IDs.
+If the request may already have resolved, use `nofax_list_request_history`
+with an optional `limit` (1-100, default 20). It reads the same local metadata
+as the CLI's `request-history`, newest first, without contacting ntfy or
+returning decisions, refinement text, or subscription topics. Match the ID
+to the original request before using `nofax_wait_for_response` to obtain
+its explicit response. Resolved does not mean approved; never reuse a
+previous decision for a different action. The remote Worker tool set is
+unchanged.
 
 If the initial phone notification has an uncertain delivery outcome (for example, a network timeout after the request was saved), the local MCP request tool returns `status: "pending"`, `mustWait: true`, `deliveryStatus: "uncertain"`, and the original `requestId`. Use that exact ID with `nofax_wait_for_response`; do not automatically send a duplicate request. Uncertain delivery is not approval. Definitively rejected publications still return errors.
 

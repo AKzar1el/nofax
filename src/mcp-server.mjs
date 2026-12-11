@@ -13,7 +13,8 @@ export const MCP_TOOL_NAMES = Object.freeze([
   'nofax_request_refinement',
   'nofax_wait_for_response',
   'nofax_get_request',
-  'nofax_list_pending'
+  'nofax_list_pending',
+  'nofax_list_request_history'
 ]);
 
 const SERVER_INSTRUCTIONS = [
@@ -24,6 +25,7 @@ const SERVER_INSTRUCTIONS = [
   'For any pending request, you MUST call nofax_wait_for_response with that requestId and repeat whenever it returns pending.',
   'Do not infer approval, continue a guarded action, claim completion, or substitute your own decision while a Nofax request is pending.',
   'Only a terminal human response authorizes the next step, and only within the authority the caller already had.',
+  'Request history is metadata only. Match a recovered requestId to the original request before using its response; never reuse a decision for a different action or infer approval from resolved status.',
   'If the terminal response is refine, apply the supplied refinement and request a new approval if the resulting action still requires approval.'
 ].join(' ');
 
@@ -76,6 +78,12 @@ const GET_REQUEST_OUTPUT_SCHEMA = z.object({
 const LIST_PENDING_OUTPUT_SCHEMA = z.object({
   status: z.literal('ok').describe('The pending-request scan completed successfully.'),
   requests: z.array(PUBLIC_REQUEST_SCHEMA).describe('Bounded unresolved request projections with no secret response topics.')
+});
+
+const LIST_REQUEST_HISTORY_OUTPUT_SCHEMA = z.object({
+  status: z.literal('ok').describe('The local metadata scan completed successfully; never approval.'),
+  requests: z.array(PUBLIC_REQUEST_SCHEMA.omit({ decision: true, text: true }).strict()).max(100)
+    .describe('Newest local durable request metadata, including pending and resolved IDs, without decisions or refinement text.')
 });
 
 export function buildMcpServer({ handlers = createMcpToolHandlers() } = {}) {
@@ -171,7 +179,7 @@ export function buildMcpServer({ handlers = createMcpToolHandlers() } = {}) {
     'nofax_get_request',
     {
       title: 'Get Nofax request',
-      description: 'Inspect safe metadata and terminal state for one known durable requestId without waiting. Use nofax_wait_for_response when the caller must wait for a human decision, or nofax_list_pending to recover requestIds after interruption. Secret response topics are never returned.',
+      description: 'Inspect safe metadata and terminal state for one known durable requestId without waiting. Use nofax_wait_for_response when the caller must wait for a human decision, nofax_list_pending for unresolved IDs, or nofax_list_request_history to recover recent IDs after interruption. Secret response topics are never returned.',
       inputSchema: z.object({
         requestId: z.string().min(24).max(84).describe('Durable Nofax request handle to inspect without exposing its secret response topic.')
       }),
@@ -193,6 +201,20 @@ export function buildMcpServer({ handlers = createMcpToolHandlers() } = {}) {
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false }
     },
     async (args) => result(await handlers.listPending(args))
+  );
+
+  server.registerTool(
+    'nofax_list_request_history',
+    {
+      title: 'List recent local Nofax requests',
+      description: 'Recover recent pending and resolved local durable request IDs after interruption, without exposing decisions, refinement text, or secret response topics. A resolved status is never approval. Match the ID to the original request before calling nofax_wait_for_response; never reuse an old decision for a different action.',
+      inputSchema: z.object({
+        limit: z.number().int().min(1).max(100).optional().describe('Maximum recent requests to return, ordered by creation time newest first; defaults to 20.')
+      }),
+      outputSchema: LIST_REQUEST_HISTORY_OUTPUT_SCHEMA,
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false }
+    },
+    async (args) => result(await handlers.listRequestHistory(args))
   );
 
   return server;
