@@ -251,10 +251,14 @@ export function createMcpToolHandlers(overrides = {}) {
       });
     },
 
-    async waitForResponse({ requestId, waitSeconds }) {
+    async waitForResponse({ requestId, waitSeconds }, { includeKind = false } = {}) {
       const seconds = validateWaitSeconds(waitSeconds);
+      // The local CLI needs the originating kind to distinguish approval from
+      // an ordinary choice named "allow". Keep the MCP output schema unchanged.
+      const withKind = (result, request) => includeKind ? { ...result, kind: request.kind } : result;
+      const terminal = (request) => withKind(terminalResult(request), request);
       let request = await deps.loadRequestImpl({ home: deps.home, env: deps.env, requestId });
-      if (request.status === 'resolved') return terminalResult(request);
+      if (request.status === 'resolved') return terminal(request);
 
       const current = request.server && request.topic
         ? { server: request.server, topic: request.topic }
@@ -280,7 +284,7 @@ export function createMcpToolHandlers(overrides = {}) {
           // A concurrent waiter may have persisted the terminal decision while
           // this transport failed. Only the durable decision can supersede it.
           request = await deps.loadRequestImpl({ home: deps.home, env: deps.env, requestId });
-          if (request.status === 'resolved') return terminalResult(request);
+          if (request.status === 'resolved') return terminal(request);
           throw error;
         }
         // A poll transport can return after its deadline despite a timeout
@@ -316,20 +320,20 @@ export function createMcpToolHandlers(overrides = {}) {
               confirmationStatus = 'failed';
             }
           }
-          const result = terminalResult(request);
+          const result = terminal(request);
           return confirmationStatus ? { ...result, confirmationStatus } : result;
         }
         request = await deps.loadRequestImpl({ home: deps.home, env: deps.env, requestId });
-        if (request.status === 'resolved') return terminalResult(request);
+        if (request.status === 'resolved') return terminal(request);
         const remaining = deadline - deps.elapsedNowImpl();
         if (remaining <= 0) break;
         await deps.sleepImpl(Math.min(1000, remaining));
         request = await deps.loadRequestImpl({ home: deps.home, env: deps.env, requestId });
-        if (request.status === 'resolved') return terminalResult(request);
+        if (request.status === 'resolved') return terminal(request);
       }
       request = await deps.loadRequestImpl({ home: deps.home, env: deps.env, requestId });
-      if (request.status === 'resolved') return terminalResult(request);
-      return pendingResult(request.requestId);
+      if (request.status === 'resolved') return terminal(request);
+      return withKind(pendingResult(request.requestId), request);
     },
 
     async getRequest({ requestId }) {
