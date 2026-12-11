@@ -80,6 +80,23 @@ command itself never changes your configuration.
 nofax test
 ```
 
+The default test sends a one-way notification. To also check that the phone can
+send a response back to Nofax, explicitly run:
+
+```bash
+nofax test --round-trip
+```
+
+Tap **Confirm test** on the phone within your configured timeout. The command
+uses the local interactive choice transport, not an approval request. It returns
+`{"roundTrip":"verified","authorization":"none"}` with exit code `0` only after
+receiving the matching test response. A timeout returns `roundTrip: "timeout"`
+and exit code `3`; transport or invalid-response errors return `1`. A successful
+test verifies this diagnostic response only, not approval of any real action or
+installation of agent hooks. It may also send a response confirmation to the
+phone. If the test times out, check your ntfy app's HTTP action support and
+connection before explicitly trying again. Do not retry automatically.
+
 To inspect local outstanding approval requests without sending a notification or
 granting a decision, run `nofax pending` (or `nofax pending --limit 10`). It
 prints only request IDs, kinds, statuses, and creation times as JSON; it does
