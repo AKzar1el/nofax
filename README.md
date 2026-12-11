@@ -97,6 +97,25 @@ installation of agent hooks. It may also send a response confirmation to the
 phone. If the test times out, check your ntfy app's HTTP action support and
 connection before explicitly trying again. Do not retry automatically.
 
+If you use the free-text iOS Shortcut, test its separate callback path with:
+
+```bash
+nofax test --refinement-round-trip
+```
+
+Tap **Refine** on the phone and enter `nofax-test` in the configured
+`Nofax Refine` shortcut (or your custom shortcut). A matching response after
+the normal refinement text normalization returns
+`{"refinementRoundTrip":"verified","authorization":"none"}` with exit code
+0. A different phrase returns `refinementRoundTrip: "mismatch"` and exit
+code 1; a timeout returns `refinementRoundTrip: "timeout"` and exit code 3.
+Transport and invalid-response errors also return 1. The diagnostic does not
+print the returned text or callback URL, create a durable approval request,
+or grant authority. Do not enter secrets. It uses the existing local
+refinement transport, including its best-effort confirmation notification.
+If it fails, check the shortcut name, callback setup, and phone connectivity
+before explicitly trying again. This mode is separate from `--round-trip`.
+
 To inspect local outstanding approval requests without sending a notification or
 granting a decision, run `nofax pending` (or `nofax pending --limit 10`). It
 prints only request IDs, kinds, statuses, and creation times as JSON; it does
