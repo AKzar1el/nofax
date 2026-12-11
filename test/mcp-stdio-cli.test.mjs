@@ -99,6 +99,8 @@ test('packaged CLI entrypoint negotiates MCP over stdio and recovers request IDs
     assert.ok(history, 'local MCP history must be discoverable');
     assert.equal(history.annotations.readOnlyHint, true);
     assert.equal(history.annotations.openWorldHint, false);
+    assert.deepEqual(history.inputSchema.properties.kind.enum, ['approval', 'choice', 'refinement']);
+    assert.deepEqual(history.inputSchema.properties.status.enum, ['pending', 'resolved']);
     const callHistory = async (id, args) => {
       send({ id, method: 'tools/call', params: { name: 'nofax_list_request_history', arguments: args } });
       const response = await receive();
@@ -114,12 +116,18 @@ test('packaged CLI entrypoint negotiates MCP over stdio and recovers request IDs
     assert.deepEqual(full.result.content, [{ type: 'text', text: JSON.stringify(full.result.structuredContent) }]);
     const limited = await callHistory(4, { limit: 1 });
     assert.deepEqual(limited.result.structuredContent, { status: 'ok', requests: expected.slice(0, 1) });
+    const filtered = await callHistory(7, { kind: 'refinement', status: 'resolved', limit: 1 });
+    assert.deepEqual(filtered.result.structuredContent, { status: 'ok', requests: expected.slice(1) });
+    const unmatched = await callHistory(8, { kind: 'approval', status: 'resolved' });
+    assert.deepEqual(unmatched.result.structuredContent, { status: 'ok', requests: [] });
+    const invalidStatus = await callHistory(9, { status: 'approved' });
+    assert.ok(invalidStatus.error || invalidStatus.result?.isError, 'invalid status must fail');
     const invalid = await callHistory(5, { limit: 101 });
     assert.ok(invalid.error || invalid.result?.isError, 'invalid limit must fail');
     assert.deepEqual(await snapshot(), before);
     assert.deepEqual(await readdir(isolatedHome), ['requests']);
     await writeFile(join(directory, resolvedId + '.terminal.json'), '{invalid');
-    const corrupt = await callHistory(6, { limit: 1 });
+    const corrupt = await callHistory(6, { kind: 'approval', limit: 1 });
     assert.ok(corrupt.error || corrupt.result?.isError, 'corruption outside result limit must fail closed');
   } finally {
     child.stdin.end();

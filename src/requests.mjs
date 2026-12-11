@@ -269,8 +269,14 @@ export async function resolveRequest(options) {
   return (await resolveRequestWithClaim(options)).request;
 }
 
-async function listRequests({ home, env, limit = 20, includeResolved = false } = {}) {
+export function validateRequestHistoryFilters({ kind, status } = {}) {
+  if (kind !== undefined && !KINDS.has(kind)) throw new Error('NOFAX_REQUEST_KIND_INVALID');
+  if (status !== undefined && !STATUSES.has(status)) throw new Error('NOFAX_REQUEST_STATUS_INVALID');
+}
+
+async function listRequests({ home, env, limit = 20, includeResolved = false, kind, status } = {}) {
   if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new Error('NOFAX_REQUEST_LIMIT_INVALID');
+  validateRequestHistoryFilters({ kind, status });
   const root = resolveNofaxHome({ home, env });
   const requestsRoot = join(root, 'requests');
   let directory;
@@ -291,6 +297,7 @@ async function listRequests({ home, env, limit = 20, includeResolved = false } =
     try {
       const request = await loadRequest({ home: root, requestId });
       if (!includeResolved && request.status !== 'pending') continue;
+      if (kind !== undefined && request.kind !== kind) continue;
       // Both the original record and a terminal claim can name the same request.
       // Deduplicate only the bounded result set, preferring a resolved observation.
       const existing = results.findIndex((entry) => entry.requestId === requestId);
@@ -298,6 +305,9 @@ async function listRequests({ home, env, limit = 20, includeResolved = false } =
         if (results[existing].status === 'resolved' && request.status !== 'resolved') continue;
         results.splice(existing, 1);
       }
+      // Remove a previously observed pending entry if a later terminal claim
+      // no longer matches the filter. All records are validated before filtering.
+      if (status !== undefined && request.status !== status) continue;
       // Scan every file to retain fail-closed validation, but keep only the newest limit records in memory.
       if (results.length === limit && newestFirst(request, results[results.length - 1]) >= 0) continue;
       results.push(request);
@@ -312,7 +322,7 @@ async function listRequests({ home, env, limit = 20, includeResolved = false } =
 }
 
 export async function listPendingRequests(options = {}) {
-  return listRequests({ ...options, includeResolved: false });
+  return listRequests({ ...options, includeResolved: false, kind: undefined, status: undefined });
 }
 
 export async function listRequestHistory(options = {}) {

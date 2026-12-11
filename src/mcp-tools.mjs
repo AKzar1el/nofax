@@ -12,7 +12,8 @@ import {
   listRequestHistory,
   loadRequest,
   resolveRequestWithClaim,
-  savePendingRequest
+  savePendingRequest,
+  validateRequestHistoryFilters
 } from './requests.mjs';
 
 const MAX_WAIT_SECONDS = 240;
@@ -346,8 +347,13 @@ export function createMcpToolHandlers(overrides = {}) {
       return { status: 'ok', requests: requests.map(publicRequest) };
     },
 
-    async listRequestHistory({ limit = 20 } = {}) {
-      const requests = await deps.listRequestHistoryImpl({ home: deps.home, env: deps.env, limit });
+    async listRequestHistory({ limit = 20, kind, status } = {}) {
+      validateRequestHistoryFilters({ kind, status });
+      const requests = await deps.listRequestHistoryImpl({
+        home: deps.home, env: deps.env, limit,
+        ...(kind === undefined ? {} : { kind }),
+        ...(status === undefined ? {} : { status })
+      });
       return { status: 'ok', requests };
     }
   };
