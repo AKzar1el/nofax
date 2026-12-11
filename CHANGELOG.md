@@ -7,6 +7,7 @@ All notable changes to Nofax will be documented here.
 ### Added
 
 - `nofax test --round-trip` verifies a phone response through a dedicated diagnostic choice, without requesting approval or authorizing any action. The existing one-way test is unchanged.
+- `nofax test --refinement-round-trip` checks the existing free-text phone shortcut and matching test phrase without exposing the returned text or authorizing an action.
 
 ### Fixed
 
