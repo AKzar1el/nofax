@@ -396,6 +396,17 @@ nofax hook-config codex
 nofax hook-config gemini
 ```
 
+On Windows, if the agent's hook shell requires the installed `nofax.cmd`
+launcher instead of `nofax`, generate the corresponding preview explicitly:
+
+```powershell
+nofax.cmd hook-config claude --nofax-cmd
+```
+
+This option works for Claude, Codex and Gemini. Replace the existing Nofax
+entry when changing launchers; do not install both forms. Keep your native
+permission controls and administrator's execution policy unchanged.
+
 Each command prints JSON for review and manual merging into the corresponding
 settings file below. It does not install hooks, edit settings, send notifications,
 or expose your notification topic or server. Review the matcher, preserve your
@@ -421,6 +432,11 @@ In PowerShell, for example:
 $OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 Get-Content -Raw -Encoding UTF8 ~/.gemini/settings.json | nofax.cmd hook-config gemini --check
 ```
+
+If the generated settings use `nofax.cmd` as the hook command, include
+`--nofax-cmd` in the corresponding check. The check flags both generated
+launcher forms in the same event as duplicate Nofax hooks, and a single
+alternate launcher as different from the selected preview.
 
 The check reads at most 1 MiB from standard input. It reports the expected
 events as `matches`, `missing`, `different`, or `duplicate`. Exit code
