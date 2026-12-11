@@ -119,9 +119,30 @@ requests by creation time, including pending and resolved records, with the
 same metadata-only fields as `request-status`. The default limit is 20 and the
 accepted range is 1–100. It never contacts ntfy or changes request state.
 Resolved does not mean approved, and an empty history is not proof that no
-notification was sent: blocking CLI requests are not durable MCP requests.
+notification was sent: blocking `approve`, `choice` and `refine` commands do
+not create durable request records.
 
-If an agent or MCP client was interrupted, recover the original durable
+For scripts and terminal sessions that need to survive interruption, start a
+durable request instead of a blocking command:
+
+```bash
+nofax request-start approval --title "Deploy?" "Release 1.4.0 is ready"
+nofax request-start choice --option "Retry" --option "Skip" "Build failed"
+nofax request-start refinement "Review this draft"
+```
+
+Each command records the request before publishing its phone notification and
+returns JSON with `status: "pending"`, `requestId`, `kind` and `mustWait: true`.
+Exit code `3` means a pending request, never approval; `1` means an error.
+Save the returned ID and use `request-wait` below. If delivery is uncertain,
+the pending JSON also includes `deliveryStatus: "uncertain"`: do not
+automatically resend or create another request. Use the same ID, or recover it
+with `request-history` if the terminal was interrupted before printing it.
+Match each ID to the original action; do not infer consent from notification
+delivery. These are local-only commands using the same durable state and
+decision handling as local MCP. Existing blocking commands are unchanged.
+
+If a terminal, agent or MCP client was interrupted, recover the original durable
 request ID using the history and resume its existing wait from a terminal:
 
 ```bash
