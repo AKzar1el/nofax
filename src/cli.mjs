@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { isDeepStrictEqual } from 'node:util';
 import { initConfig, isLegacyRepeatedTopic, loadConfig } from './config.mjs';
-import { normalizeOptions, requestApproval, requestChoice, requestRefinement, sendNotification } from './ntfy.mjs';
+import { normalizeOptions, requestApproval, requestChoice, requestRefinement, sendNotification, validateNotificationPriority } from './ntfy.mjs';
 import { listPendingRequests, listRequestHistory, loadRequest, validateRequestHistoryFilters, validateRequestId } from './requests.mjs';
 import { createMcpToolHandlers } from './mcp-tools.mjs';
 import { handleClaudePermissionRequest } from './adapters/claude.mjs';
@@ -10,7 +10,7 @@ import { handleGeminiHook } from './adapters/gemini.mjs';
 import { redactDiagnosticSecrets } from './protocol.mjs';
 import { isExactDecimalNumber, parseUniqueEnvelope } from './json-envelope.mjs';
 
-const HELP = `nofax - remote approvals and notifications for coding agents\n\nUsage:\n  nofax --version\n  nofax init [--server URL] [--topic TOPIC] [--timeout SECONDS] [--force]\n  nofax doctor\n  nofax test [--round-trip]\n  nofax test --refinement-round-trip\n  nofax pending [--limit N]\n  nofax request-status REQUEST_ID\n  nofax request-history [--limit N] [--kind approval|choice|refinement] [--status pending|resolved]\n  nofax request-start <approval|refinement> [--title TITLE] (MESSAGE... | --stdin)\n  nofax request-start choice [--title TITLE] --option VALUE [--option VALUE...] (MESSAGE... | --stdin)\n  nofax request-wait REQUEST_ID [--wait-seconds N]\n  nofax notify [--title TITLE] (MESSAGE... | --stdin)\n  nofax approve [--title TITLE] (MESSAGE... | --stdin)\n  nofax choice [--title TITLE] --option VALUE [--option VALUE...] (MESSAGE... | --stdin)\n  nofax refine [--title TITLE] (MESSAGE... | --stdin)\n  nofax mcp\n  nofax mcp-config <vscode|gemini|pi> [--npx-cmd] [--check]\n  nofax config [--show-topic]\n  nofax hook-config <claude|codex|gemini> [--nofax-cmd] [--check]\n  nofax hook claude\n  nofax hook codex\n  nofax hook gemini\n\nUse --stdin to read a UTF-8 message until EOF instead of positional text.\n\nEnvironment:\n  NOFAX_HOME   Override ~/.nofax\n`;
+const HELP = `nofax - remote approvals and notifications for coding agents\n\nUsage:\n  nofax --version\n  nofax init [--server URL] [--topic TOPIC] [--timeout SECONDS] [--force]\n  nofax doctor\n  nofax test [--round-trip]\n  nofax test --refinement-round-trip\n  nofax pending [--limit N]\n  nofax request-status REQUEST_ID\n  nofax request-history [--limit N] [--kind approval|choice|refinement] [--status pending|resolved]\n  nofax request-start <approval|refinement> [--title TITLE] (MESSAGE... | --stdin)\n  nofax request-start choice [--title TITLE] --option VALUE [--option VALUE...] (MESSAGE... | --stdin)\n  nofax request-wait REQUEST_ID [--wait-seconds N]\n  nofax notify [--title TITLE] [--priority 1-5] (MESSAGE... | --stdin)\n  nofax approve [--title TITLE] (MESSAGE... | --stdin)\n  nofax choice [--title TITLE] --option VALUE [--option VALUE...] (MESSAGE... | --stdin)\n  nofax refine [--title TITLE] (MESSAGE... | --stdin)\n  nofax mcp\n  nofax mcp-config <vscode|gemini|pi> [--npx-cmd] [--check]\n  nofax config [--show-topic]\n  nofax hook-config <claude|codex|gemini> [--nofax-cmd] [--check]\n  nofax hook claude\n  nofax hook codex\n  nofax hook gemini\n\nUse --stdin to read a UTF-8 message until EOF instead of positional text.\n\nEnvironment:\n  NOFAX_HOME   Override ~/.nofax\n`;
 
 const PACKAGE_JSON_URL = new URL('../package.json', import.meta.url);
 const MAX_HOOK_STDIN_BYTES = 1024 * 1024;
@@ -124,7 +124,7 @@ function parseArgs(args, allowedFlags = []) {
       index += 1;
       continue;
     }
-    if (['--title', '--server', '--topic', '--timeout', '--limit', '--wait-seconds', '--kind', '--status'].includes(value)) {
+    if (['--title', '--server', '--topic', '--timeout', '--limit', '--wait-seconds', '--kind', '--status', '--priority'].includes(value)) {
       if (!allowedFlags.includes(value)) throw new Error(`NOFAX_UNKNOWN_FLAG:${value}`);
       const key = value.slice(2);
       if (Object.hasOwn(flags, key)) throw new Error(`NOFAX_DUPLICATE_FLAG:${value}`);
@@ -690,13 +690,16 @@ export async function runCli(args, overrides = {}) {
     }
 
     if (command === 'notify') {
-      const { flags, positionals } = parseArgs(args.slice(1), ['--title', '--stdin']);
+      const { flags, positionals } = parseArgs(args.slice(1), ['--title', '--stdin', '--priority']);
+      const priority = flags.priority === undefined ? undefined :
+        validateNotificationPriority(/^[1-5]$/.test(flags.priority) ? Number(flags.priority) : NaN);
       const message = await readCliMessage(flags, positionals, deps);
       const config = await deps.loadConfigImpl({ env: deps.env });
       await deps.sendNotificationImpl({
         config,
         title: flags.title ?? 'Nofax',
-        message
+        message,
+        ...(priority === undefined ? {} : { priority })
       });
       deps.stdout.write('Notification sent.\n');
       return 0;
