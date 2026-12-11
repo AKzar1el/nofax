@@ -45,7 +45,41 @@ for (const adapter of ['claude', 'codex', 'gemini']) {
     assert.equal(output.events[event], 'matches');
     assert.equal(result.stderr, '');
   });
+  test(`hook-config previews and checks the explicit Windows launcher for ${adapter}`, async () => {
+    const result = await run(['hook-config', adapter, '--nofax-cmd']);
+    assert.equal(result.code, 0, result.stderr);
+    const settings = JSON.parse(result.stdout);
+    for (const groups of Object.values(settings.hooks)) {
+      assert.equal(groups[0].hooks[0].command, `nofax.cmd hook ${adapter}`);
+    }
+    const check = await run(['hook-config', adapter, '--nofax-cmd', '--check'], result.stdout);
+    assert.equal(check.code, 0);
+    assert.equal(JSON.parse(check.stdout).authorization, 'none');
+    const defaultCheck = await run(['hook-config', adapter, '--check'], result.stdout);
+    assert.equal(defaultCheck.code, 1);
+    assert.ok(Object.values(JSON.parse(defaultCheck.stdout).events).every((state) => state === 'different'));
+    const [event] = Object.keys(settings.hooks);
+    const alternate = structuredClone(settings.hooks[event][0].hooks[0]);
+    alternate.command = `nofax hook ${adapter}`;
+    settings.hooks[event][0].hooks.push(alternate);
+    for (const args of [['--check'], ['--nofax-cmd', '--check']]) {
+      const duplicate = await run(['hook-config', adapter, ...args], JSON.stringify(settings));
+      assert.equal(duplicate.code, 1);
+      assert.equal(JSON.parse(duplicate.stdout).events[event], 'duplicate');
+    }
+  });
 }
+
+test('Windows hook launcher is explicit and restricted to hook-config', async () => {
+  for (const args of [
+    ['hook-config', 'claude', '--nofax-cmd', '--nofax-cmd'],
+    ['mcp-config', 'vscode', '--nofax-cmd']
+  ]) {
+    const result = await run(args);
+    assert.equal(result.code, 1);
+    assert.equal(result.stdout, '');
+  }
+});
 
 test('hook-config --check identifies missing, changed and duplicate expected entries', async () => {
   const args = ['hook-config', 'gemini', '--check'];

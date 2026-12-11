@@ -10,7 +10,7 @@ import { handleGeminiHook } from './adapters/gemini.mjs';
 import { redactDiagnosticSecrets } from './protocol.mjs';
 import { isExactDecimalNumber, parseUniqueEnvelope } from './json-envelope.mjs';
 
-const HELP = `nofax - remote approvals and notifications for coding agents\n\nUsage:\n  nofax --version\n  nofax init [--server URL] [--topic TOPIC] [--timeout SECONDS] [--force]\n  nofax doctor\n  nofax test [--round-trip]\n  nofax test --refinement-round-trip\n  nofax pending [--limit N]\n  nofax request-status REQUEST_ID\n  nofax request-history [--limit N] [--kind approval|choice|refinement] [--status pending|resolved]\n  nofax request-start <approval|refinement> [--title TITLE] (MESSAGE... | --stdin)\n  nofax request-start choice [--title TITLE] --option VALUE [--option VALUE...] (MESSAGE... | --stdin)\n  nofax request-wait REQUEST_ID [--wait-seconds N]\n  nofax notify [--title TITLE] (MESSAGE... | --stdin)\n  nofax approve [--title TITLE] (MESSAGE... | --stdin)\n  nofax choice [--title TITLE] --option VALUE [--option VALUE...] (MESSAGE... | --stdin)\n  nofax refine [--title TITLE] (MESSAGE... | --stdin)\n  nofax mcp\n  nofax mcp-config <vscode|gemini|pi> [--npx-cmd] [--check]\n  nofax config [--show-topic]\n  nofax hook-config <claude|codex|gemini> [--check]\n  nofax hook claude\n  nofax hook codex\n  nofax hook gemini\n\nUse --stdin to read a UTF-8 message until EOF instead of positional text.\n\nEnvironment:\n  NOFAX_HOME   Override ~/.nofax\n`;
+const HELP = `nofax - remote approvals and notifications for coding agents\n\nUsage:\n  nofax --version\n  nofax init [--server URL] [--topic TOPIC] [--timeout SECONDS] [--force]\n  nofax doctor\n  nofax test [--round-trip]\n  nofax test --refinement-round-trip\n  nofax pending [--limit N]\n  nofax request-status REQUEST_ID\n  nofax request-history [--limit N] [--kind approval|choice|refinement] [--status pending|resolved]\n  nofax request-start <approval|refinement> [--title TITLE] (MESSAGE... | --stdin)\n  nofax request-start choice [--title TITLE] --option VALUE [--option VALUE...] (MESSAGE... | --stdin)\n  nofax request-wait REQUEST_ID [--wait-seconds N]\n  nofax notify [--title TITLE] (MESSAGE... | --stdin)\n  nofax approve [--title TITLE] (MESSAGE... | --stdin)\n  nofax choice [--title TITLE] --option VALUE [--option VALUE...] (MESSAGE... | --stdin)\n  nofax refine [--title TITLE] (MESSAGE... | --stdin)\n  nofax mcp\n  nofax mcp-config <vscode|gemini|pi> [--npx-cmd] [--check]\n  nofax config [--show-topic]\n  nofax hook-config <claude|codex|gemini> [--nofax-cmd] [--check]\n  nofax hook claude\n  nofax hook codex\n  nofax hook gemini\n\nUse --stdin to read a UTF-8 message until EOF instead of positional text.\n\nEnvironment:\n  NOFAX_HOME   Override ~/.nofax\n`;
 
 const PACKAGE_JSON_URL = new URL('../package.json', import.meta.url);
 const MAX_HOOK_STDIN_BYTES = 1024 * 1024;
@@ -88,6 +88,12 @@ function parseArgs(args, allowedFlags = []) {
       if (!allowedFlags.includes(value)) throw new Error('NOFAX_UNKNOWN_FLAG:--npx-cmd');
       if (flags.npxCmd) throw new Error('NOFAX_DUPLICATE_FLAG:--npx-cmd');
       flags.npxCmd = true;
+      continue;
+    }
+    if (value === '--nofax-cmd') {
+      if (!allowedFlags.includes(value)) throw new Error('NOFAX_UNKNOWN_FLAG:--nofax-cmd');
+      if (flags.nofaxCmd) throw new Error('NOFAX_DUPLICATE_FLAG:--nofax-cmd');
+      flags.nofaxCmd = true;
       continue;
     }
     if (value === '--round-trip') {
@@ -256,8 +262,8 @@ function checkMcpConfig(settings, preview) {
   };
 }
 
-function hookConfigPreview(adapter, timeoutSeconds) {
-  const command = { type: 'command', command: `nofax hook ${adapter}` };
+function hookConfigPreview(adapter, timeoutSeconds, nofaxCmd) {
+  const command = { type: 'command', command: `${nofaxCmd ? 'nofax.cmd' : 'nofax'} hook ${adapter}` };
   if (adapter === 'gemini') {
     // Include 15s publish, 5s confirmation and 10s startup/scheduling headroom.
     const timeout = timeoutSeconds * 1000 + 30_000;
@@ -283,12 +289,15 @@ function hookConfigPreview(adapter, timeoutSeconds) {
   } };
 }
 
-function checkHookConfig(settings, preview) {
+function checkHookConfig(settings, preview, adapter) {
   const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
   if (!isObject(settings) || (Object.hasOwn(settings, 'hooks') && !isObject(settings.hooks))) {
     throw new Error('NOFAX_HOOK_SETTINGS_INVALID');
   }
   const events = {};
+  // Both generated launcher forms invoke the same adapter. Count both so
+  // installing the Windows preview alongside the default cannot pass a check.
+  const commands = new Set([`nofax hook ${adapter}`, `nofax.cmd hook ${adapter}`]);
   for (const [event, [expectedGroup]] of Object.entries(preview.hooks)) {
     const groups = settings.hooks && Object.hasOwn(settings.hooks, event) ? settings.hooks[event] : [];
     if (!Array.isArray(groups)) throw new Error('NOFAX_HOOK_SETTINGS_INVALID');
@@ -299,7 +308,7 @@ function checkHookConfig(settings, preview) {
       if (!isObject(group) || !Array.isArray(group.hooks)) throw new Error('NOFAX_HOOK_SETTINGS_INVALID');
       for (const hook of group.hooks) {
         if (!isObject(hook)) throw new Error('NOFAX_HOOK_SETTINGS_INVALID');
-        if (hook.command !== expectedHook.command) continue;
+        if (!commands.has(hook.command)) continue;
         count += 1;
         // Compare the generated entry exactly; additional fields can change
         // its behavior. Other hooks may coexist, but do not validate them.
@@ -785,7 +794,7 @@ export async function runCli(args, overrides = {}) {
     }
 
     if (command === 'hook-config') {
-      const { flags, positionals } = parseArgs(args.slice(1), ['--check']);
+      const { flags, positionals } = parseArgs(args.slice(1), ['--nofax-cmd', '--check']);
       const [adapter, ...rest] = positionals;
       if (!adapter) throw new Error('NOFAX_HOOK_REQUIRED');
       rejectUnexpectedArgs(rest);
@@ -804,7 +813,7 @@ export async function runCli(args, overrides = {}) {
       if (isLegacyRepeatedTopic(config.topic)) {
         throw new Error('NOFAX_LEGACY_TOPIC_ROTATION_REQUIRED: run nofax init --force');
       }
-      const preview = hookConfigPreview(adapter, config.timeoutSeconds);
+      const preview = hookConfigPreview(adapter, config.timeoutSeconds, flags.nofaxCmd);
       if (flags.check) {
         const text = await readStdin(deps.stdinText, deps.stdinStream);
         let settings;
@@ -814,7 +823,7 @@ export async function runCli(args, overrides = {}) {
         } catch {
           throw new Error('NOFAX_HOOK_SETTINGS_INVALID');
         }
-        const result = checkHookConfig(settings, preview);
+        const result = checkHookConfig(settings, preview, adapter);
         writeJson(deps.stdout, result);
         return result.settingsCheck === 'matches_preview' ? 0 : 1;
       }
