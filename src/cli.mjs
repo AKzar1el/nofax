@@ -10,7 +10,7 @@ import { handleGeminiHook } from './adapters/gemini.mjs';
 import { redactDiagnosticSecrets } from './protocol.mjs';
 import { isExactDecimalNumber, parseUniqueEnvelope } from './json-envelope.mjs';
 
-const HELP = `nofax - remote approvals and notifications for coding agents\n\nUsage:\n  nofax --version\n  nofax init [--server URL] [--topic TOPIC] [--timeout SECONDS] [--force]\n  nofax doctor\n  nofax test [--round-trip]\n  nofax pending [--limit N]\n  nofax request-status REQUEST_ID\n  nofax request-history [--limit N] [--kind approval|choice|refinement] [--status pending|resolved]\n  nofax request-start <approval|refinement> [--title TITLE] (MESSAGE... | --stdin)\n  nofax request-start choice [--title TITLE] --option VALUE [--option VALUE...] (MESSAGE... | --stdin)\n  nofax request-wait REQUEST_ID [--wait-seconds N]\n  nofax notify [--title TITLE] (MESSAGE... | --stdin)\n  nofax approve [--title TITLE] (MESSAGE... | --stdin)\n  nofax choice [--title TITLE] --option VALUE [--option VALUE...] (MESSAGE... | --stdin)\n  nofax refine [--title TITLE] (MESSAGE... | --stdin)\n  nofax mcp\n  nofax config [--show-topic]\n  nofax hook-config <claude|codex|gemini> [--check]\n  nofax hook claude\n  nofax hook codex\n  nofax hook gemini\n\nUse --stdin to read a UTF-8 message until EOF instead of positional text.\n\nEnvironment:\n  NOFAX_HOME   Override ~/.nofax\n`;
+const HELP = `nofax - remote approvals and notifications for coding agents\n\nUsage:\n  nofax --version\n  nofax init [--server URL] [--topic TOPIC] [--timeout SECONDS] [--force]\n  nofax doctor\n  nofax test [--round-trip]\n  nofax pending [--limit N]\n  nofax request-status REQUEST_ID\n  nofax request-history [--limit N] [--kind approval|choice|refinement] [--status pending|resolved]\n  nofax request-start <approval|refinement> [--title TITLE] (MESSAGE... | --stdin)\n  nofax request-start choice [--title TITLE] --option VALUE [--option VALUE...] (MESSAGE... | --stdin)\n  nofax request-wait REQUEST_ID [--wait-seconds N]\n  nofax notify [--title TITLE] (MESSAGE... | --stdin)\n  nofax approve [--title TITLE] (MESSAGE... | --stdin)\n  nofax choice [--title TITLE] --option VALUE [--option VALUE...] (MESSAGE... | --stdin)\n  nofax refine [--title TITLE] (MESSAGE... | --stdin)\n  nofax mcp\n  nofax mcp-config <vscode|gemini|pi> [--npx-cmd] [--check]\n  nofax config [--show-topic]\n  nofax hook-config <claude|codex|gemini> [--check]\n  nofax hook claude\n  nofax hook codex\n  nofax hook gemini\n\nUse --stdin to read a UTF-8 message until EOF instead of positional text.\n\nEnvironment:\n  NOFAX_HOME   Override ~/.nofax\n`;
 
 const PACKAGE_JSON_URL = new URL('../package.json', import.meta.url);
 const MAX_HOOK_STDIN_BYTES = 1024 * 1024;
@@ -82,6 +82,12 @@ function parseArgs(args, allowedFlags = []) {
       if (!allowedFlags.includes(value)) throw new Error('NOFAX_UNKNOWN_FLAG:--check');
       if (flags.check) throw new Error('NOFAX_DUPLICATE_FLAG:--check');
       flags.check = true;
+      continue;
+    }
+    if (value === '--npx-cmd') {
+      if (!allowedFlags.includes(value)) throw new Error('NOFAX_UNKNOWN_FLAG:--npx-cmd');
+      if (flags.npxCmd) throw new Error('NOFAX_DUPLICATE_FLAG:--npx-cmd');
+      flags.npxCmd = true;
       continue;
     }
     if (value === '--round-trip') {
@@ -218,6 +224,30 @@ async function readCliMessage(flags, positionals, deps) {
   }
   if (!message.trim()) throw new Error('NOFAX_MESSAGE_REQUIRED');
   return message;
+}
+
+function mcpConfigPreview(client, npxCmd) {
+  const launch = { command: npxCmd ? 'npx.cmd' : 'npx', args: ['-y', 'nofax', 'mcp'] };
+  if (client === 'vscode') return { servers: { nofax: { type: 'stdio', ...launch } } };
+  return { mcpServers: { nofax: { ...launch, ...(client === 'pi' ? { timeout: 300 } : {}) } } };
+}
+
+function checkMcpConfig(settings, preview) {
+  const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
+  const [key] = Object.keys(preview);
+  if (!isObject(settings) || (Object.hasOwn(settings, key) && !isObject(settings[key]))) {
+    throw new Error('NOFAX_MCP_SETTINGS_INVALID');
+  }
+  const servers = Object.hasOwn(settings, key) ? settings[key] : {};
+  const present = Object.hasOwn(servers, 'nofax');
+  if (present && !isObject(servers.nofax)) throw new Error('NOFAX_MCP_SETTINGS_INVALID');
+  const registration = !present ? 'missing'
+    : isDeepStrictEqual(servers.nofax, preview[key].nofax) ? 'matches' : 'different';
+  return {
+    settingsCheck: registration === 'matches' ? 'matches_preview' : 'needs_attention',
+    authorization: 'none',
+    registration
+  };
 }
 
 function hookConfigPreview(adapter, timeoutSeconds) {
@@ -701,6 +731,30 @@ export async function runCli(args, overrides = {}) {
     if (command === 'mcp') {
       rejectUnexpectedArgs(args.slice(1));
       await deps.runMcpServerImpl();
+      return 0;
+    }
+
+    if (command === 'mcp-config') {
+      const { flags, positionals } = parseArgs(args.slice(1), ['--npx-cmd', '--check']);
+      const [client, ...rest] = positionals;
+      rejectUnexpectedArgs(rest);
+      if (!['vscode', 'gemini', 'pi'].includes(client)) throw new Error('NOFAX_MCP_CLIENT_UNSUPPORTED');
+      const preview = mcpConfigPreview(client, flags.npxCmd);
+      if (flags.check) {
+        let result;
+        try {
+          const text = await readStdin(deps.stdinText, deps.stdinStream);
+          const settings = parseUniqueEnvelope(text, { nested: true, preserveNumbers: true });
+          assertRepresentableHookValues(settings);
+          result = checkMcpConfig(settings, preview);
+        } catch {
+          // Settings can contain unrelated credentials; never echo their contents.
+          throw new Error('NOFAX_MCP_SETTINGS_INVALID');
+        }
+        writeJson(deps.stdout, result);
+        return result.settingsCheck === 'matches_preview' ? 0 : 1;
+      }
+      deps.stdout.write(`${JSON.stringify(preview, null, 2)}\n`);
       return 0;
     }
 

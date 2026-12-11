@@ -302,6 +302,42 @@ VS Code can register Nofax in its user-profile MCP configuration. Open the Comma
 
 Merge the `nofax` entry with any existing servers rather than replacing them. Review VS Code's normal server-trust prompt before starting it; MCP registration does not install separate permission hooks.
 
+To preview the JSON entry for a manual VS Code, Gemini CLI, or Pi registration, run:
+
+```bash
+nofax mcp-config vscode
+nofax mcp-config gemini
+nofax mcp-config pi
+```
+
+The Pi preview includes a 300-second MCP request timeout to cover Nofax's
+bounded waits. For Windows clients that require the command shim, append
+`--npx-cmd` to the preview and the corresponding check. These commands do not
+install an extension, launch MCP, read Nofax credentials, or change settings.
+For Gemini, use this manual registration only if you are not using the extension.
+
+After merging the generated entry, check your saved strict JSON settings
+without printing their other entries:
+
+```bash
+cat mcp.json | nofax mcp-config vscode --check
+```
+
+In PowerShell:
+
+```powershell
+Get-Content -Raw -Encoding utf8 mcp.json | nofax mcp-config vscode --check
+```
+
+Use the corresponding client name and settings file for Gemini or Pi. The check
+returns exit code 0 for an exact match and 1 for missing, different, or invalid
+settings. It compares only the `nofax` entry to the generated preview; valid
+custom registrations may differ. Inputs with comments or duplicate keys must be
+converted to unambiguous JSON first. A match does not establish that the client
+has loaded the registration, the executable is available, or any human action
+has been authorized. Keep native trust and permission controls enabled, and
+verify the connection in the client before using the tools.
+
 For other stdio MCP clients, set the command to `npx` with arguments `["-y", "nofax", "mcp"]`. The final `mcp` argument is required: running `npx -y nofax` without it prints the CLI usage and exits instead of starting a server. On Windows, use `npx.cmd` when a PowerShell script-execution policy prevents the `.ps1` shim from running. Complete the Quick start configuration before using notification or approval tools.
 
 Local MCP exposes:
