@@ -8,7 +8,7 @@ import { handleGeminiHook } from './adapters/gemini.mjs';
 import { redactDiagnosticSecrets } from './protocol.mjs';
 import { isExactDecimalNumber, parseUniqueEnvelope } from './json-envelope.mjs';
 
-const HELP = `nofax - remote approvals and notifications for coding agents\n\nUsage:\n  nofax --version\n  nofax init [--server URL] [--topic TOPIC] [--timeout SECONDS] [--force]\n  nofax doctor\n  nofax test\n  nofax pending [--limit N]\n  nofax request-status REQUEST_ID\n  nofax request-history [--limit N]\n  nofax notify [--title TITLE] MESSAGE...\n  nofax approve [--title TITLE] MESSAGE...\n  nofax choice [--title TITLE] --option VALUE [--option VALUE...] MESSAGE...\n  nofax refine [--title TITLE] MESSAGE...\n  nofax mcp\n  nofax config [--show-topic]\n  nofax hook-config <claude|codex|gemini>\n  nofax hook claude\n  nofax hook codex\n  nofax hook gemini\n\nEnvironment:\n  NOFAX_HOME   Override ~/.nofax\n`;
+const HELP = `nofax - remote approvals and notifications for coding agents\n\nUsage:\n  nofax --version\n  nofax init [--server URL] [--topic TOPIC] [--timeout SECONDS] [--force]\n  nofax doctor\n  nofax test [--round-trip]\n  nofax pending [--limit N]\n  nofax request-status REQUEST_ID\n  nofax request-history [--limit N]\n  nofax notify [--title TITLE] MESSAGE...\n  nofax approve [--title TITLE] MESSAGE...\n  nofax choice [--title TITLE] --option VALUE [--option VALUE...] MESSAGE...\n  nofax refine [--title TITLE] MESSAGE...\n  nofax mcp\n  nofax config [--show-topic]\n  nofax hook-config <claude|codex|gemini>\n  nofax hook claude\n  nofax hook codex\n  nofax hook gemini\n\nEnvironment:\n  NOFAX_HOME   Override ~/.nofax\n`;
 
 const PACKAGE_JSON_URL = new URL('../package.json', import.meta.url);
 const MAX_HOOK_STDIN_BYTES = 1024 * 1024;
@@ -74,6 +74,12 @@ function parseArgs(args, allowedFlags = []) {
     if (value === '--show-topic') {
       if (!allowedFlags.includes(value)) throw new Error(`NOFAX_UNKNOWN_FLAG:${value}`);
       flags.showTopic = true;
+      continue;
+    }
+    if (value === '--round-trip') {
+      if (!allowedFlags.includes(value)) throw new Error(`NOFAX_UNKNOWN_FLAG:${value}`);
+      if (flags.roundTrip) throw new Error(`NOFAX_DUPLICATE_FLAG:${value}`);
+      flags.roundTrip = true;
       continue;
     }
     if (value === '--option') {
@@ -432,8 +438,28 @@ export async function runCli(args, overrides = {}) {
       return 0;
     }
     if (command === 'test') {
-      rejectUnexpectedArgs(args.slice(1));
+      const { flags, positionals } = parseArgs(args.slice(1), ['--round-trip']);
+      rejectUnexpectedArgs(positionals);
       const config = await deps.loadConfigImpl({ env: deps.env });
+      if (flags.roundTrip) {
+        // A diagnostic choice exercises the response path without an Allow
+        // button, a guarded action, or any reusable approval decision.
+        const result = await deps.requestChoiceImpl({
+          config,
+          title: 'Nofax connection test',
+          message: 'Tap Confirm test to verify phone responses. This is only a diagnostic; no action is authorized.',
+          options: [{ value: 'confirm-test', label: 'Confirm test' }]
+        });
+        if (result?.decision === 'confirm-test') {
+          writeJson(deps.stdout, { roundTrip: 'verified', authorization: 'none' });
+          return 0;
+        }
+        if (result?.decision === 'timeout') {
+          writeJson(deps.stdout, { roundTrip: 'timeout', authorization: 'none' });
+          return 3;
+        }
+        throw new Error('NOFAX_TEST_RESPONSE_INVALID');
+      }
       await deps.sendNotificationImpl({
         config,
         title: 'Nofax is connected',

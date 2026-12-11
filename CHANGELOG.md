@@ -4,6 +4,10 @@ All notable changes to Nofax will be documented here.
 
 ## Unreleased
 
+### Added
+
+- `nofax test --round-trip` verifies a phone response through a dedicated diagnostic choice, without requesting approval or authorizing any action. The existing one-way test is unchanged.
+
 ### Fixed
 
 - Reject fixed choices that differ only by emoji presentation selectors, which can appear identical on phones, without changing valid emoji labels or decision values.
