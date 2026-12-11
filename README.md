@@ -118,6 +118,10 @@ If you lost the ID, run `nofax request-history` (or
 requests by creation time, including pending and resolved records, with the
 same metadata-only fields as `request-status`. The default limit is 20 and the
 accepted range is 1–100. It never contacts ntfy or changes request state.
+To find an older matching request without retrieving unrelated entries, use
+`nofax request-history --kind approval --status resolved --limit 5`.
+Both filters are optional; kinds are `approval`, `choice` and `refinement`,
+and states are `pending` and `resolved`. The limit applies after filtering.
 Resolved does not mean approved, and an empty history is not proof that no
 notification was sent: blocking `approve`, `choice` and `refine` commands do
 not create durable request records.
@@ -315,7 +319,9 @@ Interactive requests return a durable request ID. `nofax_wait_for_response` perf
 
 After an interruption, `nofax_list_pending` recovers unresolved request IDs.
 If the request may already have resolved, use `nofax_list_request_history`
-with an optional `limit` (1-100, default 20). It reads the same local metadata
+with optional `kind` (approval, choice, refinement), `status` (pending,
+resolved) and `limit` (1-100, default 20). The limit applies to matching
+requests. It reads the same local metadata
 as the CLI's `request-history`, newest first, without contacting ntfy or
 returning decisions, refinement text, or subscription topics. Match the ID
 to the original request before using `nofax_wait_for_response` to obtain
