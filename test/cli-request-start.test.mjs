@@ -164,13 +164,14 @@ test('request-start fails closed on transport error or unexpected terminal resul
   }
 });
 
-test('real CLI processes start and recover a request against an isolated loopback transport', async t => {
+test('real CLI processes start a piped request and recover it against an isolated loopback transport', async t => {
   const home = await mkdtemp(join(tmpdir(), 'nofax-cli-start-process-'));
   t.after(() => rm(home, { recursive: true, force: true }));
   let requestId;
   let publications = 0;
   let polls = 0;
   let pendingBeforePublish;
+  let receivedMessage;
   const server = createServer(async (req, res) => {
     try {
       if (req.method === 'POST') {
@@ -179,6 +180,7 @@ test('real CLI processes start and recover a request against an isolated loopbac
         const payload = JSON.parse(Buffer.concat(chunks).toString('utf8'));
         if (payload.actions) {
           publications += 1;
+          receivedMessage = payload.message;
           requestId = JSON.parse(payload.actions[0].body).requestId;
           pendingBeforePublish = (await loadRequest({ home, requestId })).status;
         }
@@ -197,21 +199,25 @@ test('real CLI processes start and recover a request against an isolated loopbac
   await initConfig({ home, server: `http://127.0.0.1:${server.address().port}`, topic: config.topic });
   const env = { ...process.env, NOFAX_HOME: home };
   delete env.NOFAX_NTFY_TOKEN;
-  const call = async (...args) => {
+  const call = async (args, input) => {
     try {
-      return { code: 0, ...await exec(process.execPath, [cli, ...args], { env, timeout: 10000 }) };
+      const processResult = exec(process.execPath, [cli, ...args], { env, timeout: 10000 });
+      if (input !== undefined) processResult.child.stdin.end(input);
+      return { code: 0, ...await processResult };
     } catch (error) {
       return { code: error.code, stdout: error.stdout, stderr: error.stderr };
     }
   };
-  const started = await call('request-start', 'approval', 'Review the draft');
+  const message = 'Review the draft\nBuild succeeded';
+  const started = await call(['request-start', 'approval', '--stdin'], message);
   assert.equal(started.code, 3, started.stderr);
   assert.equal(JSON.parse(started.stdout).requestId, requestId);
   assert.equal(pendingBeforePublish, 'pending');
-  const recovered = await call('request-wait', requestId, '--wait-seconds', '2');
+  assert.equal(receivedMessage, message);
+  const recovered = await call(['request-wait', requestId, '--wait-seconds', '2']);
   assert.equal(recovered.code, 2, recovered.stderr);
   assert.equal(JSON.parse(recovered.stdout).decision, 'deny');
-  const reopened = await call('request-wait', requestId);
+  const reopened = await call(['request-wait', requestId]);
   assert.equal(reopened.code, 2, reopened.stderr);
   assert.equal(publications, 1);
   assert.equal(polls, 1);

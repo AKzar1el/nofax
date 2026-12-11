@@ -10,7 +10,7 @@ import { handleGeminiHook } from './adapters/gemini.mjs';
 import { redactDiagnosticSecrets } from './protocol.mjs';
 import { isExactDecimalNumber, parseUniqueEnvelope } from './json-envelope.mjs';
 
-const HELP = `nofax - remote approvals and notifications for coding agents\n\nUsage:\n  nofax --version\n  nofax init [--server URL] [--topic TOPIC] [--timeout SECONDS] [--force]\n  nofax doctor\n  nofax test [--round-trip]\n  nofax pending [--limit N]\n  nofax request-status REQUEST_ID\n  nofax request-history [--limit N]\n  nofax request-start <approval|refinement> [--title TITLE] MESSAGE...\n  nofax request-start choice [--title TITLE] --option VALUE [--option VALUE...] MESSAGE...\n  nofax request-wait REQUEST_ID [--wait-seconds N]\n  nofax notify [--title TITLE] MESSAGE...\n  nofax approve [--title TITLE] MESSAGE...\n  nofax choice [--title TITLE] --option VALUE [--option VALUE...] MESSAGE...\n  nofax refine [--title TITLE] MESSAGE...\n  nofax mcp\n  nofax config [--show-topic]\n  nofax hook-config <claude|codex|gemini> [--check]\n  nofax hook claude\n  nofax hook codex\n  nofax hook gemini\n\nEnvironment:\n  NOFAX_HOME   Override ~/.nofax\n`;
+const HELP = `nofax - remote approvals and notifications for coding agents\n\nUsage:\n  nofax --version\n  nofax init [--server URL] [--topic TOPIC] [--timeout SECONDS] [--force]\n  nofax doctor\n  nofax test [--round-trip]\n  nofax pending [--limit N]\n  nofax request-status REQUEST_ID\n  nofax request-history [--limit N]\n  nofax request-start <approval|refinement> [--title TITLE] (MESSAGE... | --stdin)\n  nofax request-start choice [--title TITLE] --option VALUE [--option VALUE...] (MESSAGE... | --stdin)\n  nofax request-wait REQUEST_ID [--wait-seconds N]\n  nofax notify [--title TITLE] (MESSAGE... | --stdin)\n  nofax approve [--title TITLE] (MESSAGE... | --stdin)\n  nofax choice [--title TITLE] --option VALUE [--option VALUE...] (MESSAGE... | --stdin)\n  nofax refine [--title TITLE] (MESSAGE... | --stdin)\n  nofax mcp\n  nofax config [--show-topic]\n  nofax hook-config <claude|codex|gemini> [--check]\n  nofax hook claude\n  nofax hook codex\n  nofax hook gemini\n\nUse --stdin to read a UTF-8 message until EOF instead of positional text.\n\nEnvironment:\n  NOFAX_HOME   Override ~/.nofax\n`;
 
 const PACKAGE_JSON_URL = new URL('../package.json', import.meta.url);
 const MAX_HOOK_STDIN_BYTES = 1024 * 1024;
@@ -88,6 +88,12 @@ function parseArgs(args, allowedFlags = []) {
       if (!allowedFlags.includes(value)) throw new Error(`NOFAX_UNKNOWN_FLAG:${value}`);
       if (flags.roundTrip) throw new Error(`NOFAX_DUPLICATE_FLAG:${value}`);
       flags.roundTrip = true;
+      continue;
+    }
+    if (value === '--stdin') {
+      if (!allowedFlags.includes(value)) throw new Error('NOFAX_UNKNOWN_FLAG:--stdin');
+      if (flags.stdin) throw new Error('NOFAX_DUPLICATE_FLAG:--stdin');
+      flags.stdin = true;
       continue;
     }
     if (value === '--option') {
@@ -193,6 +199,25 @@ async function readStdin(stdinText, stdinStream = process.stdin) {
 
 function writeJson(stream, value) {
   stream.write(`${JSON.stringify(value)}\n`);
+}
+
+async function readCliMessage(flags, positionals, deps) {
+  if (!flags.stdin) {
+    if (positionals.length === 0) throw new Error('NOFAX_MESSAGE_REQUIRED');
+    return positionals.join(' ');
+  }
+  if (positionals.length !== 0) throw new Error('NOFAX_MESSAGE_SOURCE_CONFLICT');
+  let message;
+  try {
+    // Share the bounded, strict UTF-8 reader used for hook inputs.
+    message = await readStdin(deps.stdinText, deps.stdinStream);
+  } catch (error) {
+    if (error?.message === 'NOFAX_HOOK_INPUT_TOO_LARGE') throw new Error('NOFAX_MESSAGE_INPUT_TOO_LARGE');
+    if (error?.message === 'NOFAX_HOOK_INVALID_UTF8') throw new Error('NOFAX_MESSAGE_INVALID_UTF8');
+    throw new Error('NOFAX_MESSAGE_INPUT_UNAVAILABLE');
+  }
+  if (!message.trim()) throw new Error('NOFAX_MESSAGE_REQUIRED');
+  return message;
 }
 
 function hookConfigPreview(adapter, timeoutSeconds) {
@@ -494,8 +519,8 @@ export async function runCli(args, overrides = {}) {
         throw new Error('NOFAX_REQUEST_KIND_INVALID');
       }
       const { flags, positionals } = parseArgs(args.slice(2),
-        kind === 'choice' ? ['--title', '--option'] : ['--title']);
-      const message = positionals.join(' ');
+        kind === 'choice' ? ['--title', '--option', '--stdin'] : ['--title', '--stdin']);
+      const message = await readCliMessage(flags, positionals, deps);
       if (!message.trim()) throw new Error('NOFAX_MESSAGE_REQUIRED');
       if (flags.title !== undefined && !flags.title.trim()) throw new Error('NOFAX_TITLE_REQUIRED');
       const input = { message, ...(flags.title === undefined ? {} : { title: flags.title }) };
@@ -594,26 +619,26 @@ export async function runCli(args, overrides = {}) {
     }
 
     if (command === 'notify') {
-      const { flags, positionals } = parseArgs(args.slice(1), ['--title']);
-      if (positionals.length === 0) throw new Error('NOFAX_MESSAGE_REQUIRED');
+      const { flags, positionals } = parseArgs(args.slice(1), ['--title', '--stdin']);
+      const message = await readCliMessage(flags, positionals, deps);
       const config = await deps.loadConfigImpl({ env: deps.env });
       await deps.sendNotificationImpl({
         config,
         title: flags.title ?? 'Nofax',
-        message: positionals.join(' ')
+        message
       });
       deps.stdout.write('Notification sent.\n');
       return 0;
     }
 
     if (command === 'approve') {
-      const { flags, positionals } = parseArgs(args.slice(1), ['--title']);
-      if (positionals.length === 0) throw new Error('NOFAX_MESSAGE_REQUIRED');
+      const { flags, positionals } = parseArgs(args.slice(1), ['--title', '--stdin']);
+      const message = await readCliMessage(flags, positionals, deps);
       const config = await deps.loadConfigImpl({ env: deps.env });
       const result = await deps.requestApprovalImpl({
         config,
         title: flags.title ?? 'Nofax approval',
-        message: positionals.join(' ')
+        message
       });
       writeJson(deps.stdout, { decision: result.decision });
       // Shell callers must not mistake a denied or invalid decision for approval.
@@ -623,8 +648,8 @@ export async function runCli(args, overrides = {}) {
     }
 
     if (command === 'choice') {
-      const { flags, positionals } = parseArgs(args.slice(1), ['--title', '--option']);
-      if (positionals.length === 0) throw new Error('NOFAX_MESSAGE_REQUIRED');
+      const { flags, positionals } = parseArgs(args.slice(1), ['--title', '--option', '--stdin']);
+      const message = await readCliMessage(flags, positionals, deps);
       const options = flags.options ?? [];
       const allowed = normalizeOptions(options).map(({ value }) => value);
       if (allowed.length === 0) throw new Error('NOFAX_CHOICE_LIMIT');
@@ -633,7 +658,7 @@ export async function runCli(args, overrides = {}) {
       const result = await deps.requestChoiceImpl({
         config,
         title: flags.title ?? 'Nofax choice',
-        message: positionals.join(' '),
+        message,
         options
       });
       if (result?.decision === 'timeout') {
@@ -647,13 +672,13 @@ export async function runCli(args, overrides = {}) {
     }
 
     if (command === 'refine') {
-      const { flags, positionals } = parseArgs(args.slice(1), ['--title']);
-      if (positionals.length === 0) throw new Error('NOFAX_MESSAGE_REQUIRED');
+      const { flags, positionals } = parseArgs(args.slice(1), ['--title', '--stdin']);
+      const message = await readCliMessage(flags, positionals, deps);
       const config = await deps.loadConfigImpl({ env: deps.env });
       const result = await deps.requestRefinementImpl({
         config,
         title: flags.title ?? 'Nofax refinement',
-        message: positionals.join(' ')
+        message
       });
       writeJson(deps.stdout, {
         decision: result.decision,

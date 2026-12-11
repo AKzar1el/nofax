@@ -131,6 +131,27 @@ nofax request-start choice --option "Retry" --option "Skip" "Build failed"
 nofax request-start refinement "Review this draft"
 ```
 
+For multiline messages or script-generated context, pipe UTF-8 text instead of
+passing the message as a command-line argument:
+
+```bash
+cat review-summary.txt | nofax request-start approval --title "Review build" --stdin
+```
+
+In PowerShell, set the native-command pipe encoding explicitly:
+
+```powershell
+$OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+Get-Content -Raw -Encoding utf8 review-summary.txt | nofax request-start approval --title "Review build" --stdin
+```
+
+`--stdin` is also supported by `notify`, `approve`, `choice` and `refine`.
+It reads until EOF, rejects empty, malformed UTF-8 or larger-than-1-MiB input,
+and cannot be combined with a positional message. Existing notification
+length limits and visible-text safeguards still apply. Piping keeps the
+message out of Nofax's process arguments, but does not hide it from the
+notification provider or recipients. Never send secrets.
+
 Each command records the request before publishing its phone notification and
 returns JSON with `status: "pending"`, `requestId`, `kind` and `mustWait: true`.
 Exit code `3` means a pending request, never approval; `1` means an error.
