@@ -16,6 +16,12 @@ const requestId = 'nfx_abcdefghijklmnopqrstuv01';
 const responseTopic = 'nofax_r_abcdefghijklmnopqrstuvwxyz123456';
 const topic = 'nofax_abcdefghijklmnopqrstuvwxyz123456';
 const server = 'https://ntfy.example.com';
+const recoveryInstructions = {
+  'approval:allow': 'Human approved this request. The caller may continue only within its existing authority.',
+  'approval:deny': 'Human denied this request. Do not perform the guarded action.',
+  choice: 'Human choice received. Apply only that explicit choice within the caller\'s existing authority.',
+  refine: 'Apply the human refinement. If the resulting action still requires approval, create a new approval request and wait for that new terminal response before acting.'
+};
 
 async function fixture(t, kind = 'approval', allowed = ['allow', 'deny']) {
   const home = await mkdtemp(join(tmpdir(), 'nofax-cli-wait-'));
@@ -65,14 +71,14 @@ for (const [kind, allowed, response, exit] of [
     assert.equal(output.code, exit, output.stderr);
     assert.equal(output.stderr, '');
     const result = JSON.parse(output.stdout);
-    assert.equal(result.requestId, requestId);
-    assert.equal(result.kind, kind);
-    assert.equal(result.status, 'resolved');
-    assert.equal(result.decision, response.decision);
-    assert.equal(result.text, response.text);
-    assert.ok(!output.stdout.includes(responseTopic));
-    assert.ok(!output.stdout.includes(server));
-    assert.match(result.instruction, /original request/i);
+    const instructionKey = kind === 'choice' ? 'choice'
+      : response.decision === 'refine' ? 'refine' : `${kind}:${response.decision}`;
+    // Compare the entire public payload so no transport authority can leak in extra fields or prose.
+    assert.deepEqual(result, {
+      requestId, kind, status: 'resolved', decision: response.decision,
+      ...(response.text === undefined ? {} : { text: response.text }),
+      instruction: `${recoveryInstructions[instructionKey]} Match this ID to the original request; never reuse a decision for a different action.`
+    });
   });
 }
 
