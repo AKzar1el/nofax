@@ -1,4 +1,5 @@
 import { readFile } from 'node:fs/promises';
+import { isDeepStrictEqual } from 'node:util';
 import { initConfig, isLegacyRepeatedTopic, loadConfig } from './config.mjs';
 import { normalizeOptions, requestApproval, requestChoice, requestRefinement, sendNotification } from './ntfy.mjs';
 import { listPendingRequests, listRequestHistory, loadRequest } from './requests.mjs';
@@ -8,7 +9,7 @@ import { handleGeminiHook } from './adapters/gemini.mjs';
 import { redactDiagnosticSecrets } from './protocol.mjs';
 import { isExactDecimalNumber, parseUniqueEnvelope } from './json-envelope.mjs';
 
-const HELP = `nofax - remote approvals and notifications for coding agents\n\nUsage:\n  nofax --version\n  nofax init [--server URL] [--topic TOPIC] [--timeout SECONDS] [--force]\n  nofax doctor\n  nofax test [--round-trip]\n  nofax pending [--limit N]\n  nofax request-status REQUEST_ID\n  nofax request-history [--limit N]\n  nofax notify [--title TITLE] MESSAGE...\n  nofax approve [--title TITLE] MESSAGE...\n  nofax choice [--title TITLE] --option VALUE [--option VALUE...] MESSAGE...\n  nofax refine [--title TITLE] MESSAGE...\n  nofax mcp\n  nofax config [--show-topic]\n  nofax hook-config <claude|codex|gemini>\n  nofax hook claude\n  nofax hook codex\n  nofax hook gemini\n\nEnvironment:\n  NOFAX_HOME   Override ~/.nofax\n`;
+const HELP = `nofax - remote approvals and notifications for coding agents\n\nUsage:\n  nofax --version\n  nofax init [--server URL] [--topic TOPIC] [--timeout SECONDS] [--force]\n  nofax doctor\n  nofax test [--round-trip]\n  nofax pending [--limit N]\n  nofax request-status REQUEST_ID\n  nofax request-history [--limit N]\n  nofax notify [--title TITLE] MESSAGE...\n  nofax approve [--title TITLE] MESSAGE...\n  nofax choice [--title TITLE] --option VALUE [--option VALUE...] MESSAGE...\n  nofax refine [--title TITLE] MESSAGE...\n  nofax mcp\n  nofax config [--show-topic]\n  nofax hook-config <claude|codex|gemini> [--check]\n  nofax hook claude\n  nofax hook codex\n  nofax hook gemini\n\nEnvironment:\n  NOFAX_HOME   Override ~/.nofax\n`;
 
 const PACKAGE_JSON_URL = new URL('../package.json', import.meta.url);
 const MAX_HOOK_STDIN_BYTES = 1024 * 1024;
@@ -74,6 +75,12 @@ function parseArgs(args, allowedFlags = []) {
     if (value === '--show-topic') {
       if (!allowedFlags.includes(value)) throw new Error(`NOFAX_UNKNOWN_FLAG:${value}`);
       flags.showTopic = true;
+      continue;
+    }
+    if (value === '--check') {
+      if (!allowedFlags.includes(value)) throw new Error('NOFAX_UNKNOWN_FLAG:--check');
+      if (flags.check) throw new Error('NOFAX_DUPLICATE_FLAG:--check');
+      flags.check = true;
       continue;
     }
     if (value === '--round-trip') {
@@ -212,6 +219,39 @@ function hookConfigPreview(adapter, timeoutSeconds) {
       }]
     }]
   } };
+}
+
+function checkHookConfig(settings, preview) {
+  const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
+  if (!isObject(settings) || (Object.hasOwn(settings, 'hooks') && !isObject(settings.hooks))) {
+    throw new Error('NOFAX_HOOK_SETTINGS_INVALID');
+  }
+  const events = {};
+  for (const [event, [expectedGroup]] of Object.entries(preview.hooks)) {
+    const groups = settings.hooks && Object.hasOwn(settings.hooks, event) ? settings.hooks[event] : [];
+    if (!Array.isArray(groups)) throw new Error('NOFAX_HOOK_SETTINGS_INVALID');
+    const expectedHook = expectedGroup.hooks[0];
+    let count = 0;
+    let matches = false;
+    for (const group of groups) {
+      if (!isObject(group) || !Array.isArray(group.hooks)) throw new Error('NOFAX_HOOK_SETTINGS_INVALID');
+      for (const hook of group.hooks) {
+        if (!isObject(hook)) throw new Error('NOFAX_HOOK_SETTINGS_INVALID');
+        if (hook.command !== expectedHook.command) continue;
+        count += 1;
+        // Compare the generated entry exactly; additional fields can change
+        // its behavior. Other hooks may coexist, but do not validate them.
+        if (group.matcher === expectedGroup.matcher && Object.keys(group).length === 2 &&
+            isDeepStrictEqual(hook, expectedHook)) matches = true;
+      }
+    }
+    events[event] = count === 0 ? 'missing' : count > 1 ? 'duplicate' : matches ? 'matches' : 'different';
+  }
+  return {
+    settingsCheck: Object.values(events).every((status) => status === 'matches') ? 'matches_preview' : 'needs_attention',
+    authorization: 'none',
+    events
+  };
 }
 
 function assertRepresentableHookValues(input) {
@@ -550,7 +590,7 @@ export async function runCli(args, overrides = {}) {
     }
 
     if (command === 'hook-config') {
-      const { positionals } = parseArgs(args.slice(1));
+      const { flags, positionals } = parseArgs(args.slice(1), ['--check']);
       const [adapter, ...rest] = positionals;
       if (!adapter) throw new Error('NOFAX_HOOK_REQUIRED');
       rejectUnexpectedArgs(rest);
@@ -569,7 +609,21 @@ export async function runCli(args, overrides = {}) {
       if (isLegacyRepeatedTopic(config.topic)) {
         throw new Error('NOFAX_LEGACY_TOPIC_ROTATION_REQUIRED: run nofax init --force');
       }
-      deps.stdout.write(`${JSON.stringify(hookConfigPreview(adapter, config.timeoutSeconds), null, 2)}\n`);
+      const preview = hookConfigPreview(adapter, config.timeoutSeconds);
+      if (flags.check) {
+        const text = await readStdin(deps.stdinText, deps.stdinStream);
+        let settings;
+        try {
+          settings = parseUniqueEnvelope(text, { nested: true, preserveNumbers: true });
+          assertRepresentableHookValues(settings);
+        } catch {
+          throw new Error('NOFAX_HOOK_SETTINGS_INVALID');
+        }
+        const result = checkHookConfig(settings, preview);
+        writeJson(deps.stdout, result);
+        return result.settingsCheck === 'matches_preview' ? 0 : 1;
+      }
+      deps.stdout.write(`${JSON.stringify(preview, null, 2)}\n`);
       return 0;
     }
 
