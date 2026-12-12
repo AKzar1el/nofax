@@ -150,9 +150,16 @@ durable request instead of a blocking command:
 
 ```bash
 nofax request-start approval --title "Deploy?" "Release 1.4.0 is ready"
+nofax request-start approval --allow-refine --title "Review?" "Review the proposed changes"
 nofax request-start choice --option "Retry" --option "Skip" "Build failed"
 nofax request-start refinement "Review this draft"
 ```
+
+Durable approvals offer Allow and Deny by default. Opt in to a third Refine
+action with `--allow-refine` if the phone has the configured Nofax Refine iOS
+Shortcut. A refinement returned by `request-wait` exits with code 4, not 0:
+apply the feedback and request a new explicit approval if still required.
+This flag is accepted only by `request-start approval`.
 
 For multiline messages or script-generated context, pipe UTF-8 text instead of
 passing the message as a command-line argument:
