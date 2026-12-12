@@ -160,7 +160,7 @@ Durable approvals offer Allow and Deny by default. Opt in to a third Refine
 action with `--allow-refine` if the phone has the configured Nofax Refine iOS
 Shortcut. A refinement returned by `request-wait` exits with code 4, not 0:
 apply the feedback and request a new explicit approval if still required.
-This flag is accepted only by `request-start approval`.
+The blocking `approve` command also accepts this explicit opt-in (see below).
 
 For multiline messages or script-generated context, pipe UTF-8 text instead of
 passing the message as a command-line argument:
@@ -222,6 +222,7 @@ nofax notify --title "Build finished" "All tests passed"
 nofax notify --priority 2 --title "Build finished" "All tests passed"
 nofax notify --priority 5 --title "Build failed" "Manual attention needed"
 nofax approve --title "Deploy?" "Release 1.4.0 is ready"
+nofax approve --allow-refine --title "Review?" "Review the proposed changes"
 nofax choice --title "Build failed" --option "Retry" --option "Skip" "What should happen next?"
 nofax refine --title "Refine draft" "Tell me what to change"
 ```
@@ -249,6 +250,13 @@ or:
 If the request is still pending, times out, disconnects, or hits a transport error, Nofax never converts that condition into approval.
 
 For scripts using `nofax approve`, exit status `0` means explicit **allow**, `2` means explicit **deny**, `3` means **timeout**, and `1` means an error or unrecognized decision. The terminal JSON `decision` remains unchanged. Never treat a denied request as successful based solely on receipt of a response.
+
+With `--allow-refine`, the blocking approval also offers Refine using the
+configured Nofax Refine iOS Shortcut. Valid feedback returns
+`{"decision":"refine","text":"Use a smaller rollout"}` with exit code **4**,
+never 0. Treat the text as private feedback, revise the proposal, and request
+a new explicit approval if still required. Without this flag the phone offers
+only Allow and Deny, as before. Native agent hooks remain binary.
 
 Use `nofax choice` for one to three explicit phone actions without needing an MCP
 client. Repeat `--option` for each distinct choice (up to 80 characters per

@@ -6,6 +6,8 @@ All notable changes to Nofax will be documented here.
 
 ### Added
 
+- Blocking `nofax approve --allow-refine` can offer an optional third phone action for feedback. Refinement returns exit code 4, never approval; binary approval and native hooks remain unchanged.
+
 - Local blocking and durable CLI choices accept repeatable `--labeled-option VALUE LABEL` arguments, keeping human-facing phone labels separate from exact script decision values without changing approval authority.
 - `nofax test --round-trip` verifies a phone response through a dedicated diagnostic choice, without requesting approval or authorizing any action. The existing one-way test is unchanged.
 - `nofax test --refinement-round-trip` checks the existing free-text phone shortcut and matching test phrase without exposing the returned text or authorizing an action.
