@@ -57,6 +57,74 @@ test('mcp-config supports the explicit Windows shim without relaxing comparisons
   assert.equal((await run(['mcp-config', 'pi', '--check'], preview.stdout)).code, 1);
 });
 
+const codexRegistration = {
+  name: 'nofax',
+  enabled: true,
+  disabled_reason: null,
+  transport: { type: 'stdio', ...launch, env: null, env_vars: [], cwd: null },
+  enabled_tools: null,
+  disabled_tools: null,
+  startup_timeout_sec: null,
+  tool_timeout_sec: null
+};
+
+test('Codex MCP configuration previews TOML and checks native JSON without effects', async () => {
+  const preview = await run(['mcp-config', 'codex']);
+  assert.equal(preview.code, 0);
+  assert.equal(preview.stdout, '[mcp_servers.nofax]\ncommand = "npx"\nargs = ["-y","nofax","mcp"]\n');
+  for (const registration of [
+    codexRegistration,
+    { name: 'nofax', enabled: true, transport: { type: 'stdio', ...launch } },
+    { ...codexRegistration, transport: { ...codexRegistration.transport, env: {} }, disabled_tools: [] }
+  ]) {
+    const checked = await run(['mcp-config', 'codex', '--check'], JSON.stringify(registration));
+    assert.equal(checked.code, 0, checked.stderr);
+    assert.deepEqual(JSON.parse(checked.stdout), {
+      settingsCheck: 'matches_preview', authorization: 'none', registration: 'matches'
+    });
+  }
+  const windows = await run(['mcp-config', 'codex', '--npx-cmd']);
+  assert.equal(windows.code, 0);
+  assert.match(windows.stdout, /command = "npx\.cmd"/);
+  const registration = JSON.stringify({ ...codexRegistration,
+    transport: { ...codexRegistration.transport, command: 'npx.cmd' } });
+  assert.equal((await run(['mcp-config', 'codex', '--npx-cmd', '--check'], registration)).code, 0);
+  assert.equal((await run(['mcp-config', 'codex', '--check'], registration)).code, 1);
+});
+
+test('Codex MCP check reports disabled, custom or incorrect registrations without disclosure', async () => {
+  for (const registration of [
+    { ...codexRegistration, name: 'other' },
+    { ...codexRegistration, enabled: false, disabled_reason: 'SYNTHETIC_SECRET' },
+    { ...codexRegistration, transport: { type: 'streamable_http', url: 'https://example.invalid' } },
+    { ...codexRegistration, transport: { ...codexRegistration.transport, args: ['-y', 'nofax'] } },
+    { ...codexRegistration, transport: { ...codexRegistration.transport, env: { TOKEN: 'SYNTHETIC_SECRET' } } },
+    { ...codexRegistration, transport: { ...codexRegistration.transport, env_vars: ['SYNTHETIC_SECRET'] } },
+    { ...codexRegistration, transport: { ...codexRegistration.transport, cwd: 'SYNTHETIC_SECRET' } },
+    { ...codexRegistration, enabled_tools: [] },
+    { ...codexRegistration, disabled_tools: ['nofax_wait_for_response'] },
+    { ...codexRegistration, tool_timeout_sec: 60 },
+    { ...codexRegistration, future_field: 'SYNTHETIC_SECRET' }
+  ]) {
+    const checked = await run(['mcp-config', 'codex', '--check'], JSON.stringify(registration));
+    assert.equal(checked.code, 1);
+    assert.deepEqual(JSON.parse(checked.stdout), {
+      settingsCheck: 'needs_attention', authorization: 'none', registration: 'different'
+    });
+  }
+  for (const input of [
+    '', 'SYNTHETIC_SECRET', 'null', '[]',
+    '{"name":"nofax","enabled":true,"transport":[]}',
+    '{"name":"nofax","enabled":true,"enabled":false,"transport":{}}',
+    JSON.stringify({ mcp_servers: { nofax: launch } })
+  ]) {
+    const checked = await run(['mcp-config', 'codex', '--check'], input);
+    assert.equal(checked.code, 1);
+    assert.equal(checked.stdout, '');
+    assert.match(checked.stderr, /NOFAX_MCP_SETTINGS_INVALID/);
+  }
+});
+
 test('Claude Code project configuration checks are conservative and metadata-only', async () => {
   const preview = await run(['mcp-config', 'claude-code', '--npx-cmd']);
   assert.equal(preview.code, 0);
@@ -125,7 +193,7 @@ test('real CLI previews and checks piped settings before Nofax is initialized', 
   });
   const help = invoke(['--help']);
   assert.equal(help.status, 0);
-  assert.match(help.stdout, /mcp-config <vscode\|gemini\|claude-code\|pi>/);
+  assert.match(help.stdout, /mcp-config <vscode\|gemini\|claude-code\|pi\|codex>/);
   const preview = invoke(['mcp-config', 'vscode']);
   assert.equal(preview.status, 0);
   const checked = invoke(['mcp-config', 'vscode', '--check'], preview.stdout);
@@ -137,5 +205,11 @@ test('real CLI previews and checks piped settings before Nofax is initialized', 
   const claudeCheck = invoke(['mcp-config', 'claude-code', '--check'], claudePreview.stdout);
   assert.equal(claudeCheck.status, 0);
   assert.equal(JSON.parse(claudeCheck.stdout).authorization, 'none');
+  const codexPreview = invoke(['mcp-config', 'codex']);
+  assert.equal(codexPreview.status, 0);
+  assert.match(codexPreview.stdout, /^\[mcp_servers\.nofax\]/);
+  const codexCheck = invoke(['mcp-config', 'codex', '--check'], JSON.stringify(codexRegistration));
+  assert.equal(codexCheck.status, 0);
+  assert.equal(JSON.parse(codexCheck.stdout).authorization, 'none');
   assert.deepEqual(await readdir(home), []);
 });
