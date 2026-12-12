@@ -71,6 +71,39 @@ test('choice distinguishes explicit choices from approval, timeout and invalid r
   }
 });
 
+test('choice displays labeled options while returning the exact stable value', async () => {
+  const stdout = capture();
+  const stderr = capture();
+  let published;
+  let requestId;
+  const fetchImpl = async (_url, init = {}) => {
+    if (init.method === 'POST') {
+      const payload = JSON.parse(init.body);
+      if (payload.actions) {
+        published = payload.actions;
+        requestId = JSON.parse(published[0].body).requestId;
+      }
+      return { ok: true, status: 200 };
+    }
+    return {
+      ok: true, status: 200,
+      text: async () => JSON.stringify({
+        event: 'message', message: JSON.stringify({ v: 1, requestId, decision: 'retry_build' })
+      }) + '\n'
+    };
+  };
+  const code = await runCli(['choice', '--labeled-option', 'retry_build', 'Retry build',
+    '--option', 'Skip', 'Build failed'], {
+    stdout, stderr,
+    loadConfigImpl: async () => config,
+    requestChoiceImpl: (args) => requestChoice({ ...args, fetchImpl, timeoutMs: 1000 })
+  });
+  assert.equal(code, 0, stderr.read());
+  assert.deepEqual(published.map(action => [action.label, JSON.parse(action.body).decision]),
+    [['Retry build', 'retry_build'], ['Skip', 'Skip']]);
+  assert.deepEqual(JSON.parse(stdout.read()), { status: 'selected', choice: 'retry_build' });
+});
+
 test('invalid choices and malformed arguments fail before configuration or transport', async () => {
   for (const args of [
     ['choice', 'Choose'],
@@ -80,6 +113,14 @@ test('invalid choices and malformed arguments fail before configuration or trans
     ['choice', '--option', ' ', 'Choose'],
     ['choice', '--option', 'A'],
     ['choice', '--option', '--title', 'Choose'],
+    ['choice', '--labeled-option', 'A'],
+    ['choice', '--labeled-option', 'A', '--title', 'Choose'],
+    ['choice', '--labeled-option', 'A', ' ', 'Choose'],
+    ['choice', '--labeled-option', 'timeout', 'Try again', 'Choose'],
+    ['choice', '--labeled-option', 'A', 'Same', '--option', 'Same', 'Choose'],
+    ['choice', '--labeled-option', 'A', 'First', '--option', 'A', 'Choose'],
+    ['choice', '--option', 'A', '--option', 'B', '--option', 'C', '--labeled-option', 'D', 'Fourth', 'Choose'],
+    ['approve', '--labeled-option', 'allow', 'Allow', 'Choose'],
     ['notify', '--option', 'A', 'Choose']
   ]) {
     let touched = false;
