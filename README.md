@@ -211,10 +211,20 @@ does not authorize a different action. For metadata only, continue using
 
 ```bash
 nofax notify --title "Build finished" "All tests passed"
+nofax notify --priority 2 --title "Build finished" "All tests passed"
+nofax notify --priority 5 --title "Build failed" "Manual attention needed"
 nofax approve --title "Deploy?" "Release 1.4.0 is ready"
 nofax choice --title "Build failed" --option "Retry" --option "Skip" "What should happen next?"
 nofax refine --title "Refine draft" "Tell me what to change"
 ```
+
+For local one-way notifications, `--priority` accepts a single digit from
+1 (minimum) to 5 (maximum). Omitting it preserves Nofax's existing high
+priority (4); use 2 for routine updates and reserve 5 for urgent attention.
+Actual alert behavior depends on your ntfy client and device settings.
+See [ntfy message priorities](https://docs.ntfy.sh/publish/#message-priority).
+This option does not apply to approval, choice, refinement or agent hooks,
+and notification delivery never authorizes an action.
 
 An approval resolves to stable terminal JSON:
 
@@ -369,6 +379,10 @@ Local MCP exposes:
 - `nofax_get_request`
 - `nofax_list_pending`
 - `nofax_list_request_history` (local only)
+
+Local `nofax_notify` also accepts an optional integer `priority` (1-5),
+for example `{"message":"Build finished","priority":2}`. The default is 4.
+The remote Worker notification interface is unchanged.
 
 Interactive requests return a durable request ID. `nofax_wait_for_response` performs a bounded wait; callers must repeat the wait while the request remains pending rather than infer approval.
 

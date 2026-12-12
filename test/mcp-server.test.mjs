@@ -77,7 +77,7 @@ test('desktop extension advertises the same local recovery surface', async () =>
   const server = buildMcpServer({ handlers });
   try {
     assert.deepEqual(manifest.tools.map(tool => tool.name), [...MCP_TOOL_NAMES]);
-    for (const name of ['nofax_get_request', 'nofax_list_request_history']) {
+    for (const name of ['nofax_notify', 'nofax_get_request', 'nofax_list_request_history']) {
       assert.equal(manifest.tools.find(tool => tool.name === name).description,
         server._registeredTools[name].description);
     }

@@ -290,7 +290,15 @@ function releaseResponseBody(response) {
   }
 }
 
+export function validateNotificationPriority(priority) {
+  if (!Number.isInteger(priority) || priority < 1 || priority > 5) {
+    throw new Error('NOFAX_NOTIFICATION_PRIORITY_INVALID');
+  }
+  return priority;
+}
+
 export async function sendNotification({ config, title, message, actions, priority = 4, tags = ['bell'], signal, fetchImpl = fetch, timeoutMs, authToken = process.env.NOFAX_NTFY_TOKEN }) {
+  validateNotificationPriority(priority);
   const server = normalizeServer(config.server);
   const topic = validateTopic(config.topic);
   // Authorize the same normalized destination used by fetch, not a second read of config.

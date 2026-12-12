@@ -4,7 +4,8 @@ import {
   normalizeOptions,
   pollRemoteResponse,
   sendNotification,
-  sendResponseConfirmation
+  sendResponseConfirmation,
+  validateNotificationPriority
 } from './ntfy.mjs';
 import {
   discardPendingRequest,
@@ -205,12 +206,14 @@ export function createMcpToolHandlers(overrides = {}) {
   }
 
   return {
-    async notify({ title = 'Nofax', message }) {
+    async notify({ title = 'Nofax', message, priority }) {
+      if (priority !== undefined) validateNotificationPriority(priority);
       const current = await config();
       await deps.sendNotificationImpl({
         config: current,
         title: validateText(title, 'TITLE', 120),
-        message: validateText(message, 'MESSAGE')
+        message: validateText(message, 'MESSAGE'),
+        ...(priority === undefined ? {} : { priority })
       });
       return { status: 'sent' };
     },

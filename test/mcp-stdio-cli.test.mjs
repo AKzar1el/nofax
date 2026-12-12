@@ -95,6 +95,10 @@ test('packaged CLI entrypoint negotiates MCP over stdio and recovers request IDs
     assert.equal(wait.annotations.readOnlyHint, false);
     const notify = listing.result.tools.find((tool) => tool.name === 'nofax_notify');
     assert.match(notify.description, /never counts as approval/);
+    assert.equal(notify.inputSchema.properties.priority.type, 'integer');
+    assert.equal(notify.inputSchema.properties.priority.minimum, 1);
+    assert.equal(notify.inputSchema.properties.priority.maximum, 5);
+    assert.equal(notify.inputSchema.required.includes('priority'), false);
     const history = listing.result.tools.find((tool) => tool.name === 'nofax_list_request_history');
     assert.ok(history, 'local MCP history must be discoverable');
     assert.equal(history.annotations.readOnlyHint, true);
