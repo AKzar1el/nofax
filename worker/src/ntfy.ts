@@ -214,19 +214,29 @@ function releaseResponseBody(response: Response): void {
   void response.body?.cancel().catch(() => {});
 }
 
+export function validateNotificationPriority(value: unknown): number {
+  if (typeof value !== "number" || !Number.isInteger(value) || value < 1 || value > 5) {
+    throw new Error("NOFAX_NOTIFICATION_PRIORITY_INVALID");
+  }
+  return value;
+}
+
 export async function publishNotification({
   env,
   title,
   message,
+  priority = 4,
   fetchImpl = fetch,
   timeoutMs = 15_000
 }: {
   env: Env;
   title: string;
   message: string;
+  priority?: number;
   fetchImpl?: FetchLike;
   timeoutMs?: number;
 }): Promise<void> {
+  const safePriority = validateNotificationPriority(priority);
   const topic = typeof env.NTFY_TOPIC === "string" ? env.NTFY_TOPIC.trim() : "";
   if (!topic) throw new Error("NOFAX_NTFY_TOPIC_REQUIRED");
   // Topics are bearer-like capabilities: do not publish to short or path-like names.
@@ -246,7 +256,7 @@ export async function publishNotification({
     topic,
     title: boundText(visibleNotificationTitle(title), 120, "TITLE"),
     message: boundNtfyMessage(visibleNotificationText(message)),
-    priority: 4,
+    priority: safePriority,
     tags: ["bell"]
   });
 
