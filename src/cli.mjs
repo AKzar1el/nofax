@@ -10,7 +10,7 @@ import { handleGeminiHook } from './adapters/gemini.mjs';
 import { redactDiagnosticSecrets } from './protocol.mjs';
 import { isExactDecimalNumber, parseUniqueEnvelope } from './json-envelope.mjs';
 
-const HELP = `nofax - remote approvals and notifications for coding agents\n\nUsage:\n  nofax --version\n  nofax init [--server URL] [--topic TOPIC] [--timeout SECONDS] [--force]\n  nofax doctor\n  nofax test [--round-trip]\n  nofax test --refinement-round-trip\n  nofax test --durable-round-trip\n  nofax pending [--limit N]\n  nofax request-status REQUEST_ID\n  nofax request-history [--limit N] [--kind approval|choice|refinement] [--status pending|resolved]\n  nofax request-start approval [--title TITLE] [--allow-refine] (MESSAGE... | --stdin)\n  nofax request-start refinement [--title TITLE] (MESSAGE... | --stdin)\n  nofax request-start choice [--title TITLE] (--option VALUE | --labeled-option VALUE LABEL)... (MESSAGE... | --stdin)\n  nofax request-wait REQUEST_ID [--wait-seconds N | --local-only]\n  nofax notify [--title TITLE] [--priority 1-5] (MESSAGE... | --stdin)\n  nofax approve [--title TITLE] [--timeout SECONDS] [--allow-refine] (MESSAGE... | --stdin)\n  nofax choice [--title TITLE] [--timeout SECONDS] (--option VALUE | --labeled-option VALUE LABEL)... (MESSAGE... | --stdin)\n  nofax refine [--title TITLE] [--timeout SECONDS] (MESSAGE... | --stdin)\n  nofax mcp\n  nofax mcp-config <vscode|gemini|claude-code|pi|codex> [--npx-cmd] [--check]\n  nofax config [--show-topic]\n  nofax hook-config <claude|codex|gemini> [--nofax-cmd] [--check]\n  nofax hook claude\n  nofax hook codex\n  nofax hook gemini\n\nUse --stdin to read a UTF-8 message until EOF instead of positional text.\nBlocking approve, choice and refine accept a one-off response timeout (5-3600 seconds).\n\nEnvironment:\n  NOFAX_HOME   Override ~/.nofax\n`;
+const HELP = `nofax - remote approvals and notifications for coding agents\n\nUsage:\n  nofax --version\n  nofax init [--server URL] [--topic TOPIC] [--timeout SECONDS] [--force]\n  nofax doctor\n  nofax test [--round-trip]\n  nofax test --refinement-round-trip\n  nofax test --durable-round-trip\n  nofax pending [--limit N]\n  nofax request-status REQUEST_ID\n  nofax request-history [--limit N] [--kind approval|choice|refinement] [--status pending|resolved]\n  nofax request-start approval [--title TITLE] [--allow-refine] (MESSAGE... | --stdin)\n  nofax request-start refinement [--title TITLE] (MESSAGE... | --stdin)\n  nofax request-start choice [--title TITLE] (--option VALUE | --labeled-option VALUE LABEL)... (MESSAGE... | --stdin)\n  nofax request-wait REQUEST_ID [--wait-seconds N | --local-only]\n  nofax notify [--title TITLE] [--priority 1-5] (MESSAGE... | --stdin)\n  nofax approve [--title TITLE] [--timeout SECONDS] [--allow-refine] (MESSAGE... | --stdin)\n  nofax choice [--title TITLE] [--timeout SECONDS] (--option VALUE | --labeled-option VALUE LABEL)... (MESSAGE... | --stdin)\n  nofax refine [--title TITLE] [--timeout SECONDS] (MESSAGE... | --stdin)\n  nofax mcp\n  nofax mcp-config <vscode|gemini|claude-code|pi|codex> [--npx-cmd] [--check [--explain]]\n  nofax config [--show-topic]\n  nofax hook-config <claude|codex|gemini> [--nofax-cmd] [--check]\n  nofax hook claude\n  nofax hook codex\n  nofax hook gemini\n\nUse --stdin to read a UTF-8 message until EOF instead of positional text.\nBlocking approve, choice and refine accept a one-off response timeout (5-3600 seconds).\n\nEnvironment:\n  NOFAX_HOME   Override ~/.nofax\n`;
 
 const PACKAGE_JSON_URL = new URL('../package.json', import.meta.url);
 const MAX_HOOK_STDIN_BYTES = 1024 * 1024;
@@ -82,6 +82,12 @@ function parseArgs(args, allowedFlags = []) {
       if (!allowedFlags.includes(value)) throw new Error('NOFAX_UNKNOWN_FLAG:--check');
       if (flags.check) throw new Error('NOFAX_DUPLICATE_FLAG:--check');
       flags.check = true;
+      continue;
+    }
+    if (value === '--explain') {
+      if (!allowedFlags.includes(value)) throw new Error('NOFAX_UNKNOWN_FLAG:--explain');
+      if (flags.explain) throw new Error('NOFAX_DUPLICATE_FLAG:--explain');
+      flags.explain = true;
       continue;
     }
     if (value === '--npx-cmd') {
@@ -280,7 +286,7 @@ function mcpConfigPreview(client, npxCmd) {
   return { mcpServers: { nofax: { ...launch, ...(client === 'pi' ? { timeout: 300 } : {}) } } };
 }
 
-function checkCodexMcpConfig(settings, launch) {
+function checkCodexMcpConfig(settings, launch, explain) {
   // Codex exposes the effective registration as JSON via `mcp get --json`,
   // rather than the TOML fragment used to configure it.
   const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -293,24 +299,31 @@ function checkCodexMcpConfig(settings, launch) {
   const knownFields = ['name', 'enabled', 'disabled_reason', 'transport', 'enabled_tools',
     'disabled_tools', 'startup_timeout_sec', 'tool_timeout_sec'];
   const knownTransportFields = ['type', 'command', 'args', 'env', 'env_vars', 'cwd'];
-  const matches = settings.name === 'nofax' && settings.enabled &&
-    settings.disabled_reason == null && settings.enabled_tools == null &&
-    emptyList(settings.disabled_tools) && settings.startup_timeout_sec == null &&
-    settings.tool_timeout_sec == null &&
-    Object.keys(settings).every(key => knownFields.includes(key)) &&
-    transport.type === 'stdio' && transport.command === launch.command &&
-    isDeepStrictEqual(transport.args, launch.args) &&
-    (transport.env == null || (isObject(transport.env) && Object.keys(transport.env).length === 0)) &&
-    emptyList(transport.env_vars) && transport.cwd == null &&
-    Object.keys(transport).every(key => knownTransportFields.includes(key));
+  // Report only fixed categories, not names, paths, command arguments or values
+  // supplied by the settings document. Use the same checks for both modes.
+  const reasons = [];
+  if (settings.name !== 'nofax') reasons.push('registration_name_mismatch');
+  if (!settings.enabled || settings.disabled_reason != null) reasons.push('registration_disabled');
+  if (settings.enabled_tools != null || !emptyList(settings.disabled_tools)) reasons.push('tool_restrictions');
+  if (settings.startup_timeout_sec != null || settings.tool_timeout_sec != null) reasons.push('timeout_mismatch');
+  if (transport.type !== 'stdio') reasons.push('transport_mismatch');
+  if (transport.command !== launch.command) reasons.push('command_mismatch');
+  if (!isDeepStrictEqual(transport.args, launch.args)) reasons.push('arguments_mismatch');
+  if (!(transport.env == null || (isObject(transport.env) && Object.keys(transport.env).length === 0)) ||
+      !emptyList(transport.env_vars)) reasons.push('custom_environment');
+  if (transport.cwd != null) reasons.push('custom_working_directory');
+  if (!Object.keys(settings).every(key => knownFields.includes(key)) ||
+      !Object.keys(transport).every(key => knownTransportFields.includes(key))) reasons.push('custom_settings');
+  const matches = reasons.length === 0;
   return {
     settingsCheck: matches ? 'matches_preview' : 'needs_attention',
     authorization: 'none',
-    registration: matches ? 'matches' : 'different'
+    registration: matches ? 'matches' : 'different',
+    ...(explain ? { reasons } : {})
   };
 }
 
-function checkMcpConfig(settings, preview) {
+function checkMcpConfig(settings, preview, explain) {
   const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
   const [key] = Object.keys(preview);
   if (!isObject(settings) || (Object.hasOwn(settings, key) && !isObject(settings[key]))) {
@@ -321,10 +334,26 @@ function checkMcpConfig(settings, preview) {
   if (present && !isObject(servers.nofax)) throw new Error('NOFAX_MCP_SETTINGS_INVALID');
   const registration = !present ? 'missing'
     : isDeepStrictEqual(servers.nofax, preview[key].nofax) ? 'matches' : 'different';
+  const reasons = [];
+  if (explain && registration === 'missing') reasons.push('registration_missing');
+  if (explain && registration === 'different') {
+    const actual = servers.nofax;
+    const expected = preview[key].nofax;
+    for (const [field, reason] of [
+      ['type', 'transport_mismatch'], ['command', 'command_mismatch'],
+      ['args', 'arguments_mismatch'], ['timeout', 'timeout_mismatch']
+    ]) {
+      if (Object.hasOwn(expected, field) && !isDeepStrictEqual(actual[field], expected[field])) reasons.push(reason);
+    }
+    if (Object.keys(actual).some(field => !Object.hasOwn(expected, field)) || reasons.length === 0) {
+      reasons.push('custom_settings');
+    }
+  }
   return {
     settingsCheck: registration === 'matches' ? 'matches_preview' : 'needs_attention',
     authorization: 'none',
-    registration
+    registration,
+    ...(explain ? { reasons } : {})
   };
 }
 
@@ -895,10 +924,11 @@ export async function runCli(args, overrides = {}) {
     }
 
     if (command === 'mcp-config') {
-      const { flags, positionals } = parseArgs(args.slice(1), ['--npx-cmd', '--check']);
+      const { flags, positionals } = parseArgs(args.slice(1), ['--npx-cmd', '--check', '--explain']);
       const [client, ...rest] = positionals;
       rejectUnexpectedArgs(rest);
       if (!['vscode', 'gemini', 'claude-code', 'pi', 'codex'].includes(client)) throw new Error('NOFAX_MCP_CLIENT_UNSUPPORTED');
+      if (flags.explain && !flags.check) throw new Error('NOFAX_MCP_EXPLAIN_REQUIRES_CHECK');
       const preview = mcpConfigPreview(client, flags.npxCmd);
       if (flags.check) {
         let result;
@@ -907,8 +937,8 @@ export async function runCli(args, overrides = {}) {
           const settings = parseUniqueEnvelope(text, { nested: true, preserveNumbers: true });
           assertRepresentableHookValues(settings);
           result = client === 'codex'
-            ? checkCodexMcpConfig(settings, preview.mcp_servers.nofax)
-            : checkMcpConfig(settings, preview);
+            ? checkCodexMcpConfig(settings, preview.mcp_servers.nofax, flags.explain)
+            : checkMcpConfig(settings, preview, flags.explain);
         } catch {
           // Settings can contain unrelated credentials; never echo their contents.
           throw new Error('NOFAX_MCP_SETTINGS_INVALID');

@@ -484,6 +484,25 @@ has loaded the registration, the executable is available, or any human action
 has been authorized. Keep native trust and permission controls enabled, and
 verify the connection in the client before using the tools.
 
+If the check reports `different` or `missing`, add `--explain` to identify the
+reason without printing any saved command, argument, environment value, or
+unrelated setting. For example:
+
+```bash
+cat mcp.json | nofax mcp-config vscode --check --explain
+codex mcp get nofax --json | nofax mcp-config codex --check --explain
+```
+
+The optional `reasons` array uses fixed categories such as
+`registration_missing`, `command_mismatch`, `arguments_mismatch`,
+`transport_mismatch`, `timeout_mismatch`, and `custom_settings`. Codex can also
+report `registration_name_mismatch`, `registration_disabled`,
+`tool_restrictions`, `custom_environment`, and `custom_working_directory`.
+An empty array means the preview matches. Review any custom settings yourself;
+the diagnostic does not tell you to remove intentional tool restrictions or
+enable a disabled server. Exit codes and `authorization: "none"` are unchanged,
+and malformed input is still rejected without revealing its contents.
+
 For other stdio MCP clients, set the command to `npx` with arguments `["-y", "nofax", "mcp"]`. The final `mcp` argument is required: running `npx -y nofax` without it prints the CLI usage and exits instead of starting a server. On Windows, use `npx.cmd` when a PowerShell script-execution policy prevents the `.ps1` shim from running. Complete the Quick start configuration before using notification or approval tools.
 
 Local MCP exposes:
