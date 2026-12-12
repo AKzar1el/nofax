@@ -138,10 +138,13 @@ test('invalid request-start arguments never reach publication', async () => {
   for (const args of [
     [], ['other', 'Review'], ['approval'], ['approval', '   '],
     ['approval', '--option', 'allow', 'Review'],
+    ['approval', '--labeled-option', 'allow', 'Allow', 'Review'],
     ['approval', '--allow-refine', '--allow-refine', 'Review'],
     ['choice', 'Review'], ['choice', '--option', 'timeout', 'Review'],
     ['choice', '--option', 'A', '--option', ' A ', 'Review'],
     ['choice', '--option', 'A', '--allow-refine', 'Review'],
+    ['choice', '--labeled-option', 'A', 'Same', '--option', 'Same', 'Review'],
+    ['choice', '--labeled-option', 'timeout', 'Try again', 'Review'],
     ['refinement', '--option', 'A', 'Review'],
     ['refinement', '--allow-refine', 'Review']
   ]) {
@@ -167,7 +170,7 @@ test('request-start fails closed on transport error or unexpected terminal resul
   }
 });
 
-async function assertCliProcessRequest(t, { flags, response, exit, expectedAllowed }) {
+async function assertCliProcessRequest(t, { kind = 'approval', flags, response, exit, expectedAllowed, expectedLabels }) {
   const home = await mkdtemp(join(tmpdir(), 'nofax-cli-start-process-'));
   t.after(() => rm(home, { recursive: true, force: true }));
   let requestId;
@@ -214,15 +217,16 @@ async function assertCliProcessRequest(t, { flags, response, exit, expectedAllow
     }
   };
   const message = 'Review the draft\nBuild succeeded';
-  const started = await call(['request-start', 'approval', ...flags, '--stdin'], message);
+  const started = await call(['request-start', kind, ...flags, '--stdin'], message);
   assert.equal(started.code, 3, started.stderr);
   assert.equal(JSON.parse(started.stdout).requestId, requestId);
   assert.equal(pendingBeforePublish, 'pending');
   assert.equal(receivedMessage, message);
   const durable = await loadRequest({ home, requestId });
+  assert.equal(durable.kind, kind);
   assert.deepEqual(durable.allowed, expectedAllowed);
   assert.deepEqual(receivedActions.map(action => action.label),
-    expectedAllowed.map(value => ({ allow: 'Allow', deny: 'Deny', refine: 'Refine' })[value]));
+    expectedLabels ?? expectedAllowed.map(value => ({ allow: 'Allow', deny: 'Deny', refine: 'Refine' })[value]));
   if (expectedAllowed.includes('refine')) {
     const shortcut = receivedActions.find(action => action.label === 'Refine');
     assert.equal(shortcut.action, 'view');
@@ -258,5 +262,14 @@ test('real CLI processes opt into approval refinement and recover without granti
   await assertCliProcessRequest(t, {
     flags: ['--allow-refine'], response: { decision: 'refine', text: 'Change the draft' },
     exit: 4, expectedAllowed: ['allow', 'refine', 'deny']
+  });
+});
+
+test('real CLI processes recover labeled durable choices without granting approval', async t => {
+  await assertCliProcessRequest(t, {
+    kind: 'choice',
+    flags: ['--labeled-option', 'allow', 'Continue draft', '--option', 'Skip'],
+    response: { decision: 'allow' }, exit: 4,
+    expectedAllowed: ['allow', 'Skip'], expectedLabels: ['Continue draft', 'Skip']
   });
 });

@@ -152,6 +152,7 @@ durable request instead of a blocking command:
 nofax request-start approval --title "Deploy?" "Release 1.4.0 is ready"
 nofax request-start approval --allow-refine --title "Review?" "Review the proposed changes"
 nofax request-start choice --option "Retry" --option "Skip" "Build failed"
+nofax request-start choice --labeled-option retry_build "Retry build" --labeled-option skip_build "Skip build" "Build failed"
 nofax request-start refinement "Review this draft"
 ```
 
@@ -259,6 +260,22 @@ an approval, even if its value is named `allow` or `deny`; branch on the
 exact returned choice and obtain a separate explicit approval when required.
 This is a blocking local command, not a durable MCP request or a remote
 Worker capability.
+
+For both `nofax choice` and `nofax request-start choice`, use
+`--labeled-option VALUE LABEL` when a script needs a stable decision value
+that differs from the human-facing phone button:
+
+```bash
+nofax choice --labeled-option retry_build "Retry build" --labeled-option skip_build "Skip build" "What should happen next?"
+```
+
+The phone shows "Retry build" and "Skip build"; the returned choice is
+`retry_build` or `skip_build`. You may mix labeled options with `--option`
+up to three distinct choices in total. Keep labels short (32 characters
+for phone display); duplicate rendered labels and duplicate decision
+values are rejected before publication. A labeled choice is still not
+an approval. Durable choices retain their existing pending and resolved
+exit codes, including exit code 4 for a resolved choice.
 
 **ntfy client compatibility:** On iOS, the ntfy app may leave an HTTP action notification visible after you tap Allow or Deny, even when the action requests `clear: true` ([upstream ntfy issue #1728](https://github.com/binwiederhier/ntfy/issues/1728)). A still-visible notification does not prove whether Nofax recorded a decision: rely on Nofax's terminal `allow`/`deny` response or pending/timeout state, not on whether the notification disappears. If you use the ntfy web app instead of the mobile app, HTTP action buttons in notifications are supported in Chrome, Edge, and Opera but not Firefox or Safari; cross-origin callbacks also need the target server to allow CORS ([ntfy web-app support](https://docs.ntfy.sh/subscribe/web/)).
 
