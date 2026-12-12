@@ -10,7 +10,7 @@ import { handleGeminiHook } from './adapters/gemini.mjs';
 import { redactDiagnosticSecrets } from './protocol.mjs';
 import { isExactDecimalNumber, parseUniqueEnvelope } from './json-envelope.mjs';
 
-const HELP = `nofax - remote approvals and notifications for coding agents\n\nUsage:\n  nofax --version\n  nofax init [--server URL] [--topic TOPIC] [--timeout SECONDS] [--force]\n  nofax doctor\n  nofax test [--round-trip]\n  nofax test --refinement-round-trip\n  nofax pending [--limit N]\n  nofax request-status REQUEST_ID\n  nofax request-history [--limit N] [--kind approval|choice|refinement] [--status pending|resolved]\n  nofax request-start approval [--title TITLE] [--allow-refine] (MESSAGE... | --stdin)\n  nofax request-start refinement [--title TITLE] (MESSAGE... | --stdin)\n  nofax request-start choice [--title TITLE] (--option VALUE | --labeled-option VALUE LABEL)... (MESSAGE... | --stdin)\n  nofax request-wait REQUEST_ID [--wait-seconds N]\n  nofax notify [--title TITLE] [--priority 1-5] (MESSAGE... | --stdin)\n  nofax approve [--title TITLE] [--allow-refine] (MESSAGE... | --stdin)\n  nofax choice [--title TITLE] (--option VALUE | --labeled-option VALUE LABEL)... (MESSAGE... | --stdin)\n  nofax refine [--title TITLE] (MESSAGE... | --stdin)\n  nofax mcp\n  nofax mcp-config <vscode|gemini|pi> [--npx-cmd] [--check]\n  nofax config [--show-topic]\n  nofax hook-config <claude|codex|gemini> [--nofax-cmd] [--check]\n  nofax hook claude\n  nofax hook codex\n  nofax hook gemini\n\nUse --stdin to read a UTF-8 message until EOF instead of positional text.\n\nEnvironment:\n  NOFAX_HOME   Override ~/.nofax\n`;
+const HELP = `nofax - remote approvals and notifications for coding agents\n\nUsage:\n  nofax --version\n  nofax init [--server URL] [--topic TOPIC] [--timeout SECONDS] [--force]\n  nofax doctor\n  nofax test [--round-trip]\n  nofax test --refinement-round-trip\n  nofax test --durable-round-trip\n  nofax pending [--limit N]\n  nofax request-status REQUEST_ID\n  nofax request-history [--limit N] [--kind approval|choice|refinement] [--status pending|resolved]\n  nofax request-start approval [--title TITLE] [--allow-refine] (MESSAGE... | --stdin)\n  nofax request-start refinement [--title TITLE] (MESSAGE... | --stdin)\n  nofax request-start choice [--title TITLE] (--option VALUE | --labeled-option VALUE LABEL)... (MESSAGE... | --stdin)\n  nofax request-wait REQUEST_ID [--wait-seconds N]\n  nofax notify [--title TITLE] [--priority 1-5] (MESSAGE... | --stdin)\n  nofax approve [--title TITLE] [--allow-refine] (MESSAGE... | --stdin)\n  nofax choice [--title TITLE] (--option VALUE | --labeled-option VALUE LABEL)... (MESSAGE... | --stdin)\n  nofax refine [--title TITLE] (MESSAGE... | --stdin)\n  nofax mcp\n  nofax mcp-config <vscode|gemini|pi> [--npx-cmd] [--check]\n  nofax config [--show-topic]\n  nofax hook-config <claude|codex|gemini> [--nofax-cmd] [--check]\n  nofax hook claude\n  nofax hook codex\n  nofax hook gemini\n\nUse --stdin to read a UTF-8 message until EOF instead of positional text.\n\nEnvironment:\n  NOFAX_HOME   Override ~/.nofax\n`;
 
 const PACKAGE_JSON_URL = new URL('../package.json', import.meta.url);
 const MAX_HOOK_STDIN_BYTES = 1024 * 1024;
@@ -106,6 +106,12 @@ function parseArgs(args, allowedFlags = []) {
       if (!allowedFlags.includes(value)) throw new Error(`NOFAX_UNKNOWN_FLAG:${value}`);
       if (flags.refinementRoundTrip) throw new Error(`NOFAX_DUPLICATE_FLAG:${value}`);
       flags.refinementRoundTrip = true;
+      continue;
+    }
+    if (value === '--durable-round-trip') {
+      if (!allowedFlags.includes(value)) throw new Error(`NOFAX_UNKNOWN_FLAG:${value}`);
+      if (flags.durableRoundTrip) throw new Error(`NOFAX_DUPLICATE_FLAG:${value}`);
+      flags.durableRoundTrip = true;
       continue;
     }
     if (value === '--stdin') {
@@ -654,10 +660,43 @@ export async function runCli(args, overrides = {}) {
     }
 
     if (command === 'test') {
-      const { flags, positionals } = parseArgs(args.slice(1), ['--round-trip', '--refinement-round-trip']);
+      const { flags, positionals } = parseArgs(args.slice(1), ['--round-trip', '--refinement-round-trip', '--durable-round-trip']);
       rejectUnexpectedArgs(positionals);
-      if (flags.roundTrip && flags.refinementRoundTrip) throw new Error('NOFAX_TEST_MODE_CONFLICT');
+      if ([flags.roundTrip, flags.refinementRoundTrip, flags.durableRoundTrip].filter(Boolean).length > 1) {
+        throw new Error('NOFAX_TEST_MODE_CONFLICT');
+      }
       const config = await deps.loadConfigImpl({ env: deps.env });
+      if (flags.durableRoundTrip) {
+        const started = await deps.requestStartImpl('choice', {
+          title: 'Nofax durable connection test',
+          message: 'Tap Confirm test to verify durable phone responses. This is only a diagnostic; no action is authorized.',
+          options: [{ value: 'confirm-test', label: 'Confirm test' }]
+        });
+        if (started?.status !== 'pending' || started.mustWait !== true ||
+            (started.deliveryStatus !== undefined && started.deliveryStatus !== 'uncertain')) {
+          throw new Error('NOFAX_TEST_RESPONSE_INVALID');
+        }
+        const requestId = validateRequestId(started.requestId);
+        deps.stderr.write(`nofax: diagnostic request ${requestId}; recover with nofax request-wait ${requestId}. Do not resend automatically.\n`);
+        if (started.deliveryStatus === 'uncertain') {
+          deps.stderr.write('nofax: phone notification delivery is uncertain.\n');
+        }
+        const result = await deps.waitForResponseImpl({
+          requestId, waitSeconds: Math.min(config.timeoutSeconds, 240)
+        });
+        if (result?.requestId !== requestId || result.kind !== 'choice') {
+          throw new Error('NOFAX_TEST_RESPONSE_INVALID');
+        }
+        if (result.status === 'pending' && result.mustWait === true) {
+          writeJson(deps.stdout, { durableRoundTrip: 'pending', requestId, authorization: 'none' });
+          return 3;
+        }
+        if (result.status !== 'resolved' || result.decision !== 'confirm-test') {
+          throw new Error('NOFAX_TEST_RESPONSE_INVALID');
+        }
+        writeJson(deps.stdout, { durableRoundTrip: 'verified', requestId, authorization: 'none' });
+        return 0;
+      }
       if (flags.refinementRoundTrip) {
         const testText = 'nofax-test';
         const result = await deps.requestRefinementImpl({
