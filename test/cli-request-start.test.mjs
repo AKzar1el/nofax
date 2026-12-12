@@ -138,9 +138,12 @@ test('invalid request-start arguments never reach publication', async () => {
   for (const args of [
     [], ['other', 'Review'], ['approval'], ['approval', '   '],
     ['approval', '--option', 'allow', 'Review'],
+    ['approval', '--allow-refine', '--allow-refine', 'Review'],
     ['choice', 'Review'], ['choice', '--option', 'timeout', 'Review'],
     ['choice', '--option', 'A', '--option', ' A ', 'Review'],
-    ['refinement', '--option', 'A', 'Review']
+    ['choice', '--option', 'A', '--allow-refine', 'Review'],
+    ['refinement', '--option', 'A', 'Review'],
+    ['refinement', '--allow-refine', 'Review']
   ]) {
     let calls = 0;
     const result = await invoke(['request-start', ...args], {
@@ -164,7 +167,7 @@ test('request-start fails closed on transport error or unexpected terminal resul
   }
 });
 
-test('real CLI processes start a piped request and recover it against an isolated loopback transport', async t => {
+async function assertCliProcessRequest(t, { flags, response, exit, expectedAllowed }) {
   const home = await mkdtemp(join(tmpdir(), 'nofax-cli-start-process-'));
   t.after(() => rm(home, { recursive: true, force: true }));
   let requestId;
@@ -172,6 +175,7 @@ test('real CLI processes start a piped request and recover it against an isolate
   let polls = 0;
   let pendingBeforePublish;
   let receivedMessage;
+  let receivedActions;
   const server = createServer(async (req, res) => {
     try {
       if (req.method === 'POST') {
@@ -181,6 +185,7 @@ test('real CLI processes start a piped request and recover it against an isolate
         if (payload.actions) {
           publications += 1;
           receivedMessage = payload.message;
+          receivedActions = payload.actions;
           requestId = JSON.parse(payload.actions[0].body).requestId;
           pendingBeforePublish = (await loadRequest({ home, requestId })).status;
         }
@@ -188,7 +193,7 @@ test('real CLI processes start a piped request and recover it against an isolate
       } else {
         polls += 1;
         res.writeHead(200).end(JSON.stringify({ event: 'message',
-          message: JSON.stringify({ v: 1, requestId, decision: 'deny' }) }) + '\n');
+          message: JSON.stringify({ v: 1, requestId, ...response }) }) + '\n');
       }
     } catch {
       res.writeHead(500).end();
@@ -209,17 +214,49 @@ test('real CLI processes start a piped request and recover it against an isolate
     }
   };
   const message = 'Review the draft\nBuild succeeded';
-  const started = await call(['request-start', 'approval', '--stdin'], message);
+  const started = await call(['request-start', 'approval', ...flags, '--stdin'], message);
   assert.equal(started.code, 3, started.stderr);
   assert.equal(JSON.parse(started.stdout).requestId, requestId);
   assert.equal(pendingBeforePublish, 'pending');
   assert.equal(receivedMessage, message);
+  const durable = await loadRequest({ home, requestId });
+  assert.deepEqual(durable.allowed, expectedAllowed);
+  assert.deepEqual(receivedActions.map(action => action.label),
+    expectedAllowed.map(value => ({ allow: 'Allow', deny: 'Deny', refine: 'Refine' })[value]));
+  if (expectedAllowed.includes('refine')) {
+    const shortcut = receivedActions.find(action => action.label === 'Refine');
+    assert.equal(shortcut.action, 'view');
+    const callback = new URL(shortcut.url);
+    assert.equal(callback.protocol, 'shortcuts:');
+    assert.equal(JSON.parse(callback.searchParams.get('text')).requestId, requestId);
+  }
+  assert.ok(!started.stdout.includes(durable.responseTopic));
   const recovered = await call(['request-wait', requestId, '--wait-seconds', '2']);
-  assert.equal(recovered.code, 2, recovered.stderr);
-  assert.equal(JSON.parse(recovered.stdout).decision, 'deny');
+  assert.equal(recovered.code, exit, recovered.stderr);
+  assert.equal(JSON.parse(recovered.stdout).decision, response.decision);
+  assert.equal(JSON.parse(recovered.stdout).text, response.text);
+  if (response.decision === 'refine') {
+    assert.match(JSON.parse(recovered.stdout).instruction, /new approval request/);
+  }
+  assert.ok(!recovered.stdout.includes(durable.responseTopic));
   const reopened = await call(['request-wait', requestId]);
-  assert.equal(reopened.code, 2, reopened.stderr);
+  assert.equal(reopened.code, exit, reopened.stderr);
+  assert.equal(JSON.parse(reopened.stdout).decision, response.decision);
+  assert.equal(JSON.parse(reopened.stdout).text, response.text);
   assert.equal(publications, 1);
   assert.equal(polls, 1);
-  assert.equal((await loadRequest({ home, requestId })).decision, 'deny');
+  assert.equal((await loadRequest({ home, requestId })).decision, response.decision);
+}
+
+test('real CLI processes start a piped request and recover it against an isolated loopback transport', async t => {
+  await assertCliProcessRequest(t, {
+    flags: [], response: { decision: 'deny' }, exit: 2, expectedAllowed: ['allow', 'deny']
+  });
+});
+
+test('real CLI processes opt into approval refinement and recover without granting approval', async t => {
+  await assertCliProcessRequest(t, {
+    flags: ['--allow-refine'], response: { decision: 'refine', text: 'Change the draft' },
+    exit: 4, expectedAllowed: ['allow', 'refine', 'deny']
+  });
 });
