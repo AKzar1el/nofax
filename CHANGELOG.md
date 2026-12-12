@@ -6,6 +6,8 @@ All notable changes to Nofax will be documented here.
 
 ### Added
 
+- `nofax test --durable-round-trip` verifies a diagnostic phone choice through the local durable request path and provides its recovery handle before waiting. It never requests approval or grants authority.
+
 - Blocking `nofax approve --allow-refine` can offer an optional third phone action for feedback. Refinement returns exit code 4, never approval; binary approval and native hooks remain unchanged.
 
 - Local blocking and durable CLI choices accept repeatable `--labeled-option VALUE LABEL` arguments, keeping human-facing phone labels separate from exact script decision values without changing approval authority.

@@ -97,6 +97,29 @@ installation of agent hooks. It may also send a response confirmation to the
 phone. If the test times out, check your ntfy app's HTTP action support and
 connection before explicitly trying again. Do not retry automatically.
 
+To also verify the durable local request path used by MCP clients and
+`request-start`, run:
+
+```bash
+nofax test --durable-round-trip
+```
+
+Tap **Confirm test** on the phone. This creates a durable diagnostic choice,
+not an approval request, and prints its request ID and recovery command to
+stderr before waiting. It waits once for up to your configured timeout (at
+most 240 seconds). A matching response returns `durableRoundTrip: "verified"`,
+the request ID and `authorization: "none"` as JSON with exit code `0`.
+If the wait ends without a response, the same JSON fields report
+`durableRoundTrip: "pending"` and exit code `3`. Errors return `1`.
+
+If delivery is uncertain, the wait fails, or the terminal closes, recover the
+same diagnostic with `nofax request-wait REQUEST_ID` rather than resending it.
+The recovered choice has decision `confirm-test` and exit code `4` (not an
+approval). Use `nofax request-history --kind choice` to locate recent request
+IDs if needed. A successful diagnostic verifies only this phone response and
+the local durable request path; it grants no authority and does not verify
+agent hook installation. This mode is separate from the other test modes.
+
 If you use the free-text iOS Shortcut, test its separate callback path with:
 
 ```bash
