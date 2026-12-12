@@ -64,7 +64,7 @@ The root `src/` package remains the interactive implementation.
 ### Interaction kinds
 
 - `notify`: one-way information.
-- `approval`: Allow/Deny; generic local MCP flows can optionally support refinement.
+- `approval`: Allow/Deny; generic local MCP and explicitly opted-in CLI flows can also support refinement.
 - `choice`: one to three explicit choices.
 - `refinement`: free-text human input.
 
