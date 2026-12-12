@@ -245,6 +245,7 @@ nofax notify --title "Build finished" "All tests passed"
 nofax notify --priority 2 --title "Build finished" "All tests passed"
 nofax notify --priority 5 --title "Build failed" "Manual attention needed"
 nofax approve --title "Deploy?" "Release 1.4.0 is ready"
+nofax approve --timeout 90 --title "Deploy?" "Release 1.4.0 is ready"
 nofax approve --allow-refine --title "Review?" "Review the proposed changes"
 nofax choice --title "Build failed" --option "Retry" --option "Skip" "What should happen next?"
 nofax refine --title "Refine draft" "Tell me what to change"
@@ -257,6 +258,16 @@ Actual alert behavior depends on your ntfy client and device settings.
 See [ntfy message priorities](https://docs.ntfy.sh/publish/#message-priority).
 This option does not apply to approval, choice, refinement or agent hooks,
 and notification delivery never authorizes an action.
+
+For the blocking `approve`, `choice` and `refine` commands, use
+`--timeout SECONDS` (an integer from 5 to 3600) to override the saved
+response timeout for a single invocation. Without the flag, the saved timeout
+still applies. This changes only the response wait after notification publishing;
+publishing and any best-effort confirmation have their own bounded deadlines.
+The override does not modify configuration or rotate the phone topic, and a
+timeout remains a non-approval (exit code 3). Durable requests instead use
+`request-wait --wait-seconds` to limit an individual wait without abandoning
+the request. Native hooks and the remote Worker are unchanged.
 
 An approval resolves to stable terminal JSON:
 
