@@ -57,6 +57,27 @@ describe("remote ntfy publisher", () => {
     expect(calls).toBe(0);
   });
 
+  it("publishes explicit notification urgency without adding response actions", async () => {
+    const payloads: Array<Record<string, unknown>> = [];
+    const fetchImpl = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      payloads.push(JSON.parse(String(init?.body)));
+      return new Response("ok", { status: 200 });
+    }) as typeof fetch;
+    for (const priority of [1, 2, 3, 4, 5]) {
+      await publishNotification({
+        env: env(), title: "Build", message: "Update", priority, fetchImpl
+      });
+    }
+    expect(payloads.map((payload) => payload.priority)).toEqual([1, 2, 3, 4, 5]);
+    expect(payloads.every((payload) => !Object.hasOwn(payload, "actions"))).toBe(true);
+    for (const priority of [0, 6, 2.5, "2", null, NaN, Infinity]) {
+      await expect(publishNotification({
+        env: env(), title: "Build", message: "Update", priority: priority as number, fetchImpl
+      })).rejects.toThrow(/^NOFAX_NOTIFICATION_PRIORITY_INVALID$/);
+    }
+    expect(payloads).toHaveLength(5);
+  });
+
   it("releases a successful ntfy response body without consuming provider content", async () => {
     let canceled = false;
     const response = new Response(new ReadableStream<Uint8Array>({

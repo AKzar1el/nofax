@@ -103,6 +103,29 @@ describe("remote MCP tool handlers", () => {
     expect(JSON.stringify(result)).not.toMatch(/callbackHash|allowed|message|title/);
   });
 
+  it("forwards valid urgency and rejects invalid input before publishing or inspecting state", async () => {
+    const priorities: Array<number | undefined> = [];
+    let storeCalls = 0;
+    const handlers = createRemoteToolHandlers(env(), "https://nofax.example", {
+      storeImpl: {
+        async getRequest() { storeCalls += 1; return null; },
+        async listPending() { storeCalls += 1; return []; }
+      } as never,
+      publishNotificationImpl: async ({ priority }) => { priorities.push(priority); }
+    });
+    for (const priority of [undefined, 1, 2, 3, 4, 5]) {
+      await expect(handlers.notify({ message: "Build update", priority }))
+        .resolves.toEqual({ status: "sent" });
+    }
+    expect(priorities).toEqual([undefined, 1, 2, 3, 4, 5]);
+    for (const priority of [0, 6, 2.5, "2", null, NaN, Infinity]) {
+      await expect(handlers.notify({ message: "Build update", priority: priority as number }))
+        .rejects.toThrow(/^NOFAX_NOTIFICATION_PRIORITY_INVALID$/);
+    }
+    expect(priorities).toHaveLength(6);
+    expect(storeCalls).toBe(0);
+  });
+
   it("does not report an expired unresolved request as pending", async () => {
     const request = pending({ expiresAt: 2_000 });
     const handlers = createRemoteToolHandlers(env(), "https://nofax.example", {

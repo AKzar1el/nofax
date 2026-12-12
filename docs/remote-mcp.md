@@ -52,11 +52,17 @@ Input:
 ```json
 {
   "title": "Optional title",
-  "message": "Required message"
+  "message": "Required message",
+  "priority": 2
 }
 ```
 
 It publishes a one-way notification to the configured `NTFY_TOPIC`. It does not create durable request state and does not imply or wait for human approval.
+
+The optional integer `priority` ranges from 1 (minimum) to 5 (maximum).
+Omitting it preserves the default of 4. Use 2 for routine updates and reserve
+5 for urgent attention. Invalid priorities are rejected before publication.
+Actual alert behavior depends on your ntfy client and device settings.
 
 ### `nofax_get_request`
 

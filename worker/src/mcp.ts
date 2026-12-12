@@ -54,10 +54,11 @@ export function buildRemoteMcpServer({ handlers }: { handlers: RemoteToolHandler
     "nofax_notify",
     {
       title: "Send Nofax notification",
-      description: "Send a one-way phone notification. This tool is informational and does not create a human-response wait.",
+      description: "Send a one-way phone notification with optional priority (1-5, default 4). This tool is informational and does not create a human-response wait. Notification transport success never counts as approval.",
       inputSchema: z.object({
         title: z.string().min(1).max(120).optional(),
-        message: z.string().min(1).max(2200)
+        message: z.string().min(1).max(2200),
+        priority: z.number().int().min(1).max(5).optional().describe("Notification urgency from 1 (minimum) to 5 (maximum); defaults to 4. Use lower values for routine updates. Does not grant approval.")
       }),
       outputSchema: NOTIFY_OUTPUT_SCHEMA,
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true }

@@ -22,6 +22,10 @@ Remote MCP exposes exactly three tools:
 
 The two inspection tools are marked read-only, non-destructive, idempotent, and closed-world. `nofax_notify` is explicitly marked side-effecting, non-idempotent, non-destructive, and open-world.
 
+`nofax_notify` accepts an optional integer `priority` from 1 to 5 (default 4).
+For example, use `{"message":"Routine update","priority":2}` for less urgent
+notifications. It remains informational only and never grants approval.
+
 MCP annotations are descriptive metadata, not the security boundary. The hard boundary is the actual registered tool/handler/router surface.
 
 ## What remote mode does not provide
