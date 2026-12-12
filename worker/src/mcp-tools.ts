@@ -1,5 +1,5 @@
 import type { Env } from "./env";
-import { publishNotification } from "./ntfy";
+import { publishNotification, validateNotificationPriority } from "./ntfy";
 import { boundText } from "./protocol";
 import type { StoredRequest } from "./request-store";
 
@@ -49,10 +49,14 @@ export function createRemoteToolHandlers(env: Env, _origin: string, overrides: O
   };
 
   return {
-    async notify({ title = "Nofax", message }: { title?: string; message: string }) {
+    async notify({ title = "Nofax", message, priority }: { title?: string; message: string; priority?: number }) {
+      if (priority !== undefined) validateNotificationPriority(priority);
       const safeTitle = boundText(title, 120, "TITLE");
       const safeMessage = boundText(message, 2200, "MESSAGE");
-      await deps.publishNotification({ env, title: safeTitle, message: safeMessage });
+      await deps.publishNotification({
+        env, title: safeTitle, message: safeMessage,
+        ...(priority === undefined ? {} : { priority })
+      });
       return { status: "sent" as const };
     },
 

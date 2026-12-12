@@ -682,6 +682,11 @@ with the remote Worker. On a new Worker, `nofax_list_pending` therefore
 returns an empty list and `nofax_get_request` reports not found until a
 historical row exists. Use the local CLI/stdio MCP for actual phone approvals.
 
+Remote `nofax_notify` supports the same optional integer `priority` (1-5)
+as local MCP notifications, with the existing default of 4. For routine
+updates, use e.g. `{"message":"Build finished","priority":2}`.
+Notification delivery never authorizes an action.
+
 Deploy from `worker/`:
 
 ```bash

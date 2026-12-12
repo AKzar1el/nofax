@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { routeRequest } from "../src/index";
 import type { Env } from "../src/env";
 
@@ -171,6 +171,37 @@ describe("bounded remote Worker router", () => {
     expect(response.status).toBe(200);
     expect(new URL(seenUrl).pathname).toBe("/mcp");
     expect(seenUrl).not.toContain(key);
+  });
+
+  it("passes notification priority through the authenticated MCP call to the ntfy payload", async () => {
+    const payloads: Array<Record<string, unknown>> = [];
+    const outbound = vi.spyOn(globalThis, "fetch").mockImplementation(async (_input, init) => {
+      payloads.push(JSON.parse(String(init?.body)));
+      return new Response("ok", { status: 200 });
+    });
+    try {
+      const response = await routeRequest(new Request("https://nofax.example/mcp", {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${env().NOFAX_REMOTE_KEY}`,
+          host: "nofax.example",
+          "content-type": "application/json",
+          accept: "application/json, text/event-stream"
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0", id: 2, method: "tools/call",
+          params: { name: "nofax_notify", arguments: { message: "Routine update", priority: 2 } }
+        })
+      }), env(), ctx);
+      const body = await response.text();
+      expect(response.status, body).toBe(200);
+      expect(body).toContain('"status":"sent"');
+      expect(payloads).toHaveLength(1);
+      expect(payloads[0]).toMatchObject({ message: "Routine update", priority: 2 });
+      expect(Object.hasOwn(payloads[0], "actions")).toBe(false);
+    } finally {
+      outbound.mockRestore();
+    }
   });
 
   it("rejects a wrong capability path without invoking MCP", async () => {

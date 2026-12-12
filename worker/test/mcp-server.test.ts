@@ -48,4 +48,30 @@ describe("remote MCP server", () => {
       expect(tools[name]?.outputSchema, `${name} must expose a structured output schema`).toBeDefined();
     }
   });
+
+  it("advertises optional bounded integer urgency only for one-way notifications", () => {
+    const handlers = {
+      notify: async () => ({ status: "sent" }),
+      getRequest: async () => ({ status: "ok", request: {} }),
+      listPending: async () => ({ status: "ok", requests: [] })
+    };
+    const server = buildRemoteMcpServer({ handlers: handlers as never });
+    const tools = (server as unknown as {
+      _registeredTools: Record<string, {
+        inputSchema: { shape: Record<string, unknown>; safeParse(input: unknown): { success: boolean; data?: unknown } };
+      }>;
+    })._registeredTools;
+    const schema = tools.nofax_notify.inputSchema;
+    for (const priority of [undefined, 1, 2, 3, 4, 5]) {
+      const parsed = schema.safeParse({ message: "Build update", priority });
+      expect(parsed.success).toBe(true);
+      if (priority !== undefined) expect(parsed.data).toMatchObject({ priority });
+    }
+    for (const priority of [0, 6, 2.5, "2", null, NaN, Infinity]) {
+      expect(schema.safeParse({ message: "Build update", priority }).success).toBe(false);
+    }
+    for (const name of ["nofax_get_request", "nofax_list_pending"]) {
+      expect(Object.hasOwn(tools[name].inputSchema.shape, "priority")).toBe(false);
+    }
+  });
 });
