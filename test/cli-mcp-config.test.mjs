@@ -30,6 +30,7 @@ const launch = { command: 'npx', args: ['-y', 'nofax', 'mcp'] };
 const clients = [
   ['vscode', 'servers', { type: 'stdio', ...launch }],
   ['gemini', 'mcpServers', launch],
+  ['claude-code', 'mcpServers', { type: 'stdio', ...launch }],
   ['pi', 'mcpServers', { ...launch, timeout: 300 }]
 ];
 
@@ -54,6 +55,26 @@ test('mcp-config supports the explicit Windows shim without relaxing comparisons
   assert.equal(settings.mcpServers.nofax.command, 'npx.cmd');
   assert.equal((await run(['mcp-config', 'pi', '--npx-cmd', '--check'], preview.stdout)).code, 0);
   assert.equal((await run(['mcp-config', 'pi', '--check'], preview.stdout)).code, 1);
+});
+
+test('Claude Code project configuration checks are conservative and metadata-only', async () => {
+  const preview = await run(['mcp-config', 'claude-code', '--npx-cmd']);
+  assert.equal(preview.code, 0);
+  const entry = JSON.parse(preview.stdout).mcpServers.nofax;
+  assert.deepEqual(entry, { type: 'stdio', ...launch, command: 'npx.cmd' });
+  assert.equal((await run(['mcp-config', 'claude-code', '--npx-cmd', '--check'], preview.stdout)).code, 0);
+  for (const [settings, registration] of [
+    [{ mcpServers: { other: launch } }, 'missing'],
+    [{ mcpServers: { nofax: { ...entry, args: ['-y', 'nofax'] } } }, 'different'],
+    [{ mcpServers: { nofax: { ...entry, env: { TOKEN: 'SYNTHETIC_SECRET' } } } }, 'different'],
+    [{ mcpServers: { nofax: { type: 'http', url: 'https://example.invalid' } } }, 'different']
+  ]) {
+    const result = await run(['mcp-config', 'claude-code', '--npx-cmd', '--check'], JSON.stringify(settings));
+    assert.equal(result.code, 1);
+    assert.deepEqual(JSON.parse(result.stdout), {
+      settingsCheck: 'needs_attention', authorization: 'none', registration
+    });
+  }
 });
 
 test('mcp-config distinguishes missing and different registrations without leaking settings', async () => {
@@ -104,11 +125,17 @@ test('real CLI previews and checks piped settings before Nofax is initialized', 
   });
   const help = invoke(['--help']);
   assert.equal(help.status, 0);
-  assert.match(help.stdout, /mcp-config <vscode\|gemini\|pi>/);
+  assert.match(help.stdout, /mcp-config <vscode\|gemini\|claude-code\|pi>/);
   const preview = invoke(['mcp-config', 'vscode']);
   assert.equal(preview.status, 0);
   const checked = invoke(['mcp-config', 'vscode', '--check'], preview.stdout);
   assert.equal(checked.status, 0);
   assert.equal(JSON.parse(checked.stdout).authorization, 'none');
+  const claudePreview = invoke(['mcp-config', 'claude-code']);
+  assert.equal(claudePreview.status, 0);
+  assert.deepEqual(JSON.parse(claudePreview.stdout), { mcpServers: { nofax: { type: 'stdio', ...launch } } });
+  const claudeCheck = invoke(['mcp-config', 'claude-code', '--check'], claudePreview.stdout);
+  assert.equal(claudeCheck.status, 0);
+  assert.equal(JSON.parse(claudeCheck.stdout).authorization, 'none');
   assert.deepEqual(await readdir(home), []);
 });

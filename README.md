@@ -386,11 +386,12 @@ VS Code can register Nofax in its user-profile MCP configuration. Open the Comma
 
 Merge the `nofax` entry with any existing servers rather than replacing them. Review VS Code's normal server-trust prompt before starting it; MCP registration does not install separate permission hooks.
 
-To preview the JSON entry for a manual VS Code, Gemini CLI, or Pi registration, run:
+To preview the JSON entry for a manual VS Code, Gemini CLI, Claude Code, or Pi registration, run:
 
 ```bash
 nofax mcp-config vscode
 nofax mcp-config gemini
+nofax mcp-config claude-code
 nofax mcp-config pi
 ```
 
@@ -399,6 +400,13 @@ bounded waits. For Windows clients that require the command shim, append
 `--npx-cmd` to the preview and the corresponding check. These commands do not
 install an extension, launch MCP, read Nofax credentials, or change settings.
 For Gemini, use this manual registration only if you are not using the extension.
+
+For Claude Code, the preview is for a project-scoped `.mcp.json` at your
+project root. Merge only the `nofax` entry, preserve other registrations, and
+review the exact server in Claude Code's native trust and approval flow.
+It is an alternative to the `claude mcp add` command above, not an instruction
+to duplicate an existing registration. Keep notification credentials and
+private configuration out of the shared project file.
 
 After merging the generated entry, check your saved strict JSON settings
 without printing their other entries:
@@ -413,7 +421,11 @@ In PowerShell:
 Get-Content -Raw -Encoding utf8 mcp.json | nofax mcp-config vscode --check
 ```
 
-Use the corresponding client name and settings file for Gemini or Pi. The check
+Use the corresponding client name and settings file for Gemini or Pi. For
+Claude Code, use `cat .mcp.json | nofax mcp-config claude-code --check`
+(or `Get-Content -Raw -Encoding utf8 .mcp.json | nofax mcp-config claude-code --check`
+in PowerShell). This checks the project file only, not the effective server
+registration from other Claude Code scopes or its trust state. The check
 returns exit code 0 for an exact match and 1 for missing, different, or invalid
 settings. It compares only the `nofax` entry to the generated preview; valid
 custom registrations may differ. Inputs with comments or duplicate keys must be
