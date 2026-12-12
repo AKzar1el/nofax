@@ -160,6 +160,79 @@ test('mcp-config distinguishes missing and different registrations without leaki
   }
 });
 
+test('mcp-config --check --explain identifies fixed mismatch categories across JSON clients', async () => {
+  for (const [client, key, entry] of clients) {
+    const args = ['mcp-config', client, '--check', '--explain'];
+    const check = (settings) => run(args, JSON.stringify(settings));
+    const matched = await check({ [key]: { nofax: entry } });
+    assert.equal(matched.code, 0);
+    assert.deepEqual(JSON.parse(matched.stdout).reasons, []);
+    const missing = await check({ [key]: { other: launch } });
+    assert.equal(missing.code, 1);
+    assert.deepEqual(JSON.parse(missing.stdout).reasons, ['registration_missing']);
+    const different = await check({ [key]: { nofax: {
+      ...entry, command: 'SYNTHETIC_SECRET', args: ['-y', 'nofax'],
+      SYNTHETIC_SECRET: 'private value'
+    } } });
+    assert.equal(different.code, 1);
+    assert.deepEqual(JSON.parse(different.stdout), {
+      settingsCheck: 'needs_attention', authorization: 'none', registration: 'different',
+      reasons: ['command_mismatch', 'arguments_mismatch', 'custom_settings']
+    });
+  }
+  const pi = await run(['mcp-config', 'pi', '--check', '--explain'], JSON.stringify({
+    mcpServers: { nofax: { ...launch, timeout: 60 } }
+  }));
+  assert.deepEqual(JSON.parse(pi.stdout).reasons, ['timeout_mismatch']);
+  const vscode = await run(['mcp-config', 'vscode', '--check', '--explain'], JSON.stringify({
+    servers: { nofax: { ...launch, type: 'http' } }
+  }));
+  assert.deepEqual(JSON.parse(vscode.stdout).reasons, ['transport_mismatch']);
+});
+
+test('Codex explanation distinguishes disabled registrations and redacts all custom settings', async () => {
+  const args = ['mcp-config', 'codex', '--check', '--explain'];
+  const result = await run(args, JSON.stringify({
+    ...codexRegistration, enabled: false, disabled_reason: 'SYNTHETIC_SECRET',
+    enabled_tools: ['SYNTHETIC_SECRET'], tool_timeout_sec: 60,
+    transport: { ...codexRegistration.transport, env: { TOKEN: 'SYNTHETIC_SECRET' } }
+  }));
+  assert.equal(result.code, 1);
+  assert.deepEqual(JSON.parse(result.stdout), {
+    settingsCheck: 'needs_attention', authorization: 'none', registration: 'different',
+    reasons: ['registration_disabled', 'tool_restrictions', 'timeout_mismatch', 'custom_environment']
+  });
+  const launchMismatch = await run(args, JSON.stringify({
+    ...codexRegistration, name: 'SYNTHETIC_SECRET', future_field: 'SYNTHETIC_SECRET',
+    transport: { ...codexRegistration.transport, type: 'streamable_http',
+      command: 'SYNTHETIC_SECRET', args: ['SYNTHETIC_SECRET'], cwd: 'SYNTHETIC_SECRET' }
+  }));
+  assert.equal(launchMismatch.code, 1);
+  assert.deepEqual(JSON.parse(launchMismatch.stdout).reasons, [
+    'registration_name_mismatch', 'transport_mismatch', 'command_mismatch',
+    'arguments_mismatch', 'custom_working_directory', 'custom_settings'
+  ]);
+  const matched = await run(args, JSON.stringify(codexRegistration));
+  assert.equal(matched.code, 0);
+  assert.deepEqual(JSON.parse(matched.stdout).reasons, []);
+  const bad = await run(args, '{"name":"SYNTHETIC_SECRET","name":"nofax"}');
+  assert.equal(bad.code, 1);
+  assert.equal(bad.stdout, '');
+  assert.match(bad.stderr, /NOFAX_MCP_SETTINGS_INVALID/);
+});
+
+test('mcp-config explanation is opt-in and requires a check', async () => {
+  for (const args of [
+    ['mcp-config', 'pi', '--explain'],
+    ['mcp-config', 'pi', '--check', '--explain', '--explain'],
+    ['doctor', '--explain']
+  ]) {
+    const rejected = await run(args);
+    assert.equal(rejected.code, 1);
+    assert.equal(rejected.stdout, '');
+  }
+});
+
 test('mcp-config rejects malformed, ambiguous or oversized settings without echoing input', async () => {
   for (const text of [
     'SYNTHETIC_SECRET', 'null', '[]', '{"servers":null}', '{"servers":{"nofax":[]}}',
@@ -194,6 +267,7 @@ test('real CLI previews and checks piped settings before Nofax is initialized', 
   const help = invoke(['--help']);
   assert.equal(help.status, 0);
   assert.match(help.stdout, /mcp-config <vscode\|gemini\|claude-code\|pi\|codex>/);
+  assert.match(help.stdout, /\[--check \[--explain\]\]/);
   const preview = invoke(['mcp-config', 'vscode']);
   assert.equal(preview.status, 0);
   const checked = invoke(['mcp-config', 'vscode', '--check'], preview.stdout);
@@ -211,5 +285,10 @@ test('real CLI previews and checks piped settings before Nofax is initialized', 
   const codexCheck = invoke(['mcp-config', 'codex', '--check'], JSON.stringify(codexRegistration));
   assert.equal(codexCheck.status, 0);
   assert.equal(JSON.parse(codexCheck.stdout).authorization, 'none');
+  const explained = invoke(['mcp-config', 'vscode', '--check', '--explain'], JSON.stringify({
+    servers: { nofax: { type: 'stdio', command: 'npx', args: ['-y', 'nofax'] } }
+  }));
+  assert.equal(explained.status, 1);
+  assert.deepEqual(JSON.parse(explained.stdout).reasons, ['arguments_mismatch']);
   assert.deepEqual(await readdir(home), []);
 });
