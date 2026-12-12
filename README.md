@@ -406,6 +406,30 @@ nofax mcp-config claude-code
 nofax mcp-config pi
 ```
 
+For Codex, preview the TOML fragment instead:
+
+```bash
+nofax mcp-config codex
+```
+
+Merge only the `[mcp_servers.nofax]` section into your Codex configuration
+(`~/.codex/config.toml` by default), or use the `codex mcp add` command
+above instead. Do not register Nofax twice. To check the effective
+registration that Codex reports, pipe its native JSON output into Nofax:
+
+```bash
+codex mcp get nofax --json | nofax mcp-config codex --check
+```
+
+On Windows, append `--npx-cmd` to both the preview and the check if the
+registration uses that command shim. The check expects an enabled stdio
+server with the previewed command and arguments and no custom environment,
+working directory, tool restrictions or timeout overrides. Custom settings
+may be valid but will be reported as different. Missing registrations
+produce no usable JSON from Codex and must be configured first. The check
+does not print the input, edit configuration, launch a server, verify a
+live connection, or grant approval.
+
 The Pi preview includes a 300-second MCP request timeout to cover Nofax's
 bounded waits. For Windows clients that require the command shim, append
 `--npx-cmd` to the preview and the corresponding check. These commands do not
