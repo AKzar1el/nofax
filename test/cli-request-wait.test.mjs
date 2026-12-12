@@ -51,7 +51,7 @@ async function runWithHandler(home, handler, args = [requestId, '--wait-seconds'
     env: { NOFAX_HOME: home },
     stdout: { write: value => { stdout += value; } },
     stderr: { write: value => { stderr += value; } },
-    waitForResponseImpl: (input) => handler.waitForResponse(input, { includeKind: true })
+    waitForResponseImpl: (input, options) => handler.waitForResponse(input, { includeKind: true, ...options })
   });
   return { code, stdout, stderr };
 }
@@ -79,6 +79,8 @@ for (const [kind, allowed, response, exit] of [
       ...(response.text === undefined ? {} : { text: response.text }),
       instruction: `${recoveryInstructions[instructionKey]} Match this ID to the original request; never reuse a decision for a different action.`
     });
+    const localOnly = await invoke(home, 'request-wait', requestId, '--local-only');
+    assert.deepEqual(localOnly, output);
   });
 }
 
@@ -158,4 +160,48 @@ test('request-wait rejects invalid bounds and fails closed on transport error', 
     assert.match(invalid.stderr, error);
   }
   assert.match((await invoke(home, '--help')).stdout, /request-wait REQUEST_ID/);
+});
+
+test('request-wait --local-only reads pending state without any transport or mutation', async (t) => {
+  const home = await fixture(t);
+  const before = await loadRequest({ home, requestId });
+  const unexpected = async () => assert.fail('Unexpected transport, configuration load, or mutation');
+  const handler = createMcpToolHandlers({
+    home,
+    loadConfigImpl: unexpected,
+    pollRemoteResponseImpl: unexpected,
+    createRemoteRequestImpl: unexpected,
+    sendResponseConfirmationImpl: unexpected,
+    resolveRequestWithClaimImpl: unexpected,
+    sleepImpl: unexpected
+  });
+  const output = await runWithHandler(home, handler, [requestId, '--local-only']);
+  assert.equal(output.code, 3, output.stderr);
+  const result = JSON.parse(output.stdout);
+  assert.equal(result.status, 'pending');
+  assert.equal(result.kind, 'approval');
+  assert.equal(result.requestId, requestId);
+  assert.equal(result.mustWait, true);
+  assert.equal(result.decision, undefined);
+  assert.match(result.instruction, /No terminal response is recorded locally/);
+  assert.ok(result.instruction.includes(`nofax request-wait ${requestId}`));
+  assert.deepEqual(await loadRequest({ home, requestId }), before);
+  // Exercise the real CLI entrypoint, not only the injected handler.
+  assert.deepEqual(await invoke(home, 'request-wait', requestId, '--local-only'), output);
+});
+
+test('request-wait --local-only rejects conflicting flags and unknown requests', async (t) => {
+  const home = await fixture(t);
+  for (const flags of [['--local-only', '--wait-seconds', '1'], ['--local-only', '--local-only']]) {
+    const output = await runWithHandler(home, {
+      waitForResponse: async () => assert.fail('Unexpected wait')
+    }, [requestId, ...flags]);
+    assert.equal(output.code, 1);
+    assert.equal(output.stdout, '');
+    assert.match(output.stderr, /NOFAX_REQUEST_WAIT_MODE_CONFLICT|NOFAX_DUPLICATE_FLAG:--local-only/);
+  }
+  const missing = await invoke(home, 'request-wait', 'nfx_abcdefghijklmnopqrstuv02', '--local-only');
+  assert.equal(missing.code, 1);
+  assert.equal(missing.stdout, '');
+  assert.match(missing.stderr, /NOFAX_REQUEST_NOT_FOUND/);
 });

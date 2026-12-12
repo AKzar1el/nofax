@@ -238,6 +238,21 @@ to the original action and respect existing authority; a previous approval
 does not authorize a different action. For metadata only, continue using
 `request-status` or `request-history`. The remote Worker is unchanged.
 
+For scripts that need to inspect a previously recorded decision without
+waiting for or contacting the phone, use:
+
+```bash
+nofax request-wait REQUEST_ID --local-only
+```
+
+This reads the existing local durable record once, without contacting ntfy,
+creating or changing requests, or sending confirmations. Resolved requests
+return the same private decision JSON and exit codes as `request-wait`.
+An unresolved local record returns pending (exit code 3), which is not an
+approval and does not prove that the phone has not responded. Use the normal
+`request-wait` command to collect a response that has not been recorded yet.
+`--local-only` cannot be combined with `--wait-seconds`.
+
 ### 4. Use it
 
 ```bash

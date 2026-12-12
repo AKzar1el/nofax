@@ -255,7 +255,7 @@ export function createMcpToolHandlers(overrides = {}) {
       });
     },
 
-    async waitForResponse({ requestId, waitSeconds }, { includeKind = false } = {}) {
+    async waitForResponse({ requestId, waitSeconds }, { includeKind = false, localOnly = false } = {}) {
       const seconds = validateWaitSeconds(waitSeconds);
       // The local CLI needs the originating kind to distinguish approval from
       // an ordinary choice named "allow". Keep the MCP output schema unchanged.
@@ -263,6 +263,8 @@ export function createMcpToolHandlers(overrides = {}) {
       const terminal = (request) => withKind(terminalResult(request), request);
       let request = await deps.loadRequestImpl({ home: deps.home, env: deps.env, requestId });
       if (request.status === 'resolved') return terminal(request);
+      // Local CLI inspection never loads transport configuration or polls ntfy.
+      if (localOnly) return withKind(pendingResult(request.requestId), request);
 
       const current = request.server && request.topic
         ? { server: request.server, topic: request.topic }
