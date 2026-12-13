@@ -70,7 +70,7 @@ try {
   // The fixture copies are added after packing; they are not distribution files.
   const fixtureDirectory = join(installed, 'test');
   mkdirSync(fixtureDirectory);
-  const fixtures = ['cli-mcp-config.test.mjs', 'mcp-stdio-cli.test.mjs'];
+  const fixtures = ['cli-mcp-config.test.mjs', 'cli-hook-config-check.test.mjs', 'mcp-stdio-cli.test.mjs'];
   for (const name of fixtures) copyFileSync(join(root, 'test', name), join(fixtureDirectory, name));
   const result = run('installed CLI and MCP stdio fixtures', ['--test', ...fixtures.map(name => join(fixtureDirectory, name))],
     { cwd: consumer, env, timeout: 60_000 });
