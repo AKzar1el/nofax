@@ -280,7 +280,8 @@ async function readCliMessage(flags, positionals, deps) {
 
 function mcpConfigPreview(client, npxCmd) {
   const launch = { command: npxCmd ? 'npx.cmd' : 'npx', args: ['-y', 'nofax', 'mcp'] };
-  if (client === 'codex') return { mcp_servers: { nofax: launch } };
+  // Leave headroom for a bounded 240-second wait and transport confirmation.
+  if (client === 'codex') return { mcp_servers: { nofax: { ...launch, tool_timeout_sec: 300 } } };
   if (client === 'vscode') return { servers: { nofax: { type: 'stdio', ...launch } } };
   if (client === 'claude-code') return { mcpServers: { nofax: { type: 'stdio', ...launch } } };
   return { mcpServers: { nofax: { ...launch, ...(client === 'pi' ? { timeout: 300 } : {}) } } };
@@ -305,7 +306,7 @@ function checkCodexMcpConfig(settings, launch, explain) {
   if (settings.name !== 'nofax') reasons.push('registration_name_mismatch');
   if (!settings.enabled || settings.disabled_reason != null) reasons.push('registration_disabled');
   if (settings.enabled_tools != null || !emptyList(settings.disabled_tools)) reasons.push('tool_restrictions');
-  if (settings.startup_timeout_sec != null || settings.tool_timeout_sec != null) reasons.push('timeout_mismatch');
+  if (settings.startup_timeout_sec != null || settings.tool_timeout_sec !== launch.tool_timeout_sec) reasons.push('timeout_mismatch');
   if (transport.type !== 'stdio') reasons.push('transport_mismatch');
   if (transport.command !== launch.command) reasons.push('command_mismatch');
   if (!isDeepStrictEqual(transport.args, launch.args)) reasons.push('arguments_mismatch');
@@ -947,8 +948,8 @@ export async function runCli(args, overrides = {}) {
         return result.settingsCheck === 'matches_preview' ? 0 : 1;
       }
       if (client === 'codex') {
-        const { command: executable, args: launchArgs } = preview.mcp_servers.nofax;
-        deps.stdout.write(`[mcp_servers.nofax]\ncommand = ${JSON.stringify(executable)}\nargs = ${JSON.stringify(launchArgs)}\n`);
+        const { command: executable, args: launchArgs, tool_timeout_sec } = preview.mcp_servers.nofax;
+        deps.stdout.write(`[mcp_servers.nofax]\ncommand = ${JSON.stringify(executable)}\nargs = ${JSON.stringify(launchArgs)}\ntool_timeout_sec = ${tool_timeout_sec}\n`);
       } else {
         deps.stdout.write(`${JSON.stringify(preview, null, 2)}\n`);
       }

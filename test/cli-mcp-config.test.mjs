@@ -65,16 +65,16 @@ const codexRegistration = {
   enabled_tools: null,
   disabled_tools: null,
   startup_timeout_sec: null,
-  tool_timeout_sec: null
+  tool_timeout_sec: 300
 };
 
 test('Codex MCP configuration previews TOML and checks native JSON without effects', async () => {
   const preview = await run(['mcp-config', 'codex']);
   assert.equal(preview.code, 0);
-  assert.equal(preview.stdout, '[mcp_servers.nofax]\ncommand = "npx"\nargs = ["-y","nofax","mcp"]\n');
+  assert.equal(preview.stdout, '[mcp_servers.nofax]\ncommand = "npx"\nargs = ["-y","nofax","mcp"]\ntool_timeout_sec = 300\n');
   for (const registration of [
     codexRegistration,
-    { name: 'nofax', enabled: true, transport: { type: 'stdio', ...launch } },
+    { name: 'nofax', enabled: true, transport: { type: 'stdio', ...launch }, tool_timeout_sec: 300 },
     { ...codexRegistration, transport: { ...codexRegistration.transport, env: {} }, disabled_tools: [] }
   ]) {
     const checked = await run(['mcp-config', 'codex', '--check'], JSON.stringify(registration));
@@ -86,6 +86,7 @@ test('Codex MCP configuration previews TOML and checks native JSON without effec
   const windows = await run(['mcp-config', 'codex', '--npx-cmd']);
   assert.equal(windows.code, 0);
   assert.match(windows.stdout, /command = "npx\.cmd"/);
+  assert.match(windows.stdout, /tool_timeout_sec = 300/);
   const registration = JSON.stringify({ ...codexRegistration,
     transport: { ...codexRegistration.transport, command: 'npx.cmd' } });
   assert.equal((await run(['mcp-config', 'codex', '--npx-cmd', '--check'], registration)).code, 0);
@@ -103,7 +104,10 @@ test('Codex MCP check reports disabled, custom or incorrect registrations withou
     { ...codexRegistration, transport: { ...codexRegistration.transport, cwd: 'SYNTHETIC_SECRET' } },
     { ...codexRegistration, enabled_tools: [] },
     { ...codexRegistration, disabled_tools: ['nofax_wait_for_response'] },
+    { ...codexRegistration, tool_timeout_sec: undefined },
+    { ...codexRegistration, tool_timeout_sec: null },
     { ...codexRegistration, tool_timeout_sec: 60 },
+    { ...codexRegistration, tool_timeout_sec: 600 },
     { ...codexRegistration, future_field: 'SYNTHETIC_SECRET' }
   ]) {
     const checked = await run(['mcp-config', 'codex', '--check'], JSON.stringify(registration));
@@ -192,6 +196,12 @@ test('mcp-config --check --explain identifies fixed mismatch categories across J
 
 test('Codex explanation distinguishes disabled registrations and redacts all custom settings', async () => {
   const args = ['mcp-config', 'codex', '--check', '--explain'];
+  for (const timeout of [undefined, null, 60, 240, 600]) {
+    const mismatch = await run(args, JSON.stringify({ ...codexRegistration, tool_timeout_sec: timeout }));
+    assert.equal(mismatch.code, 1);
+    assert.deepEqual(JSON.parse(mismatch.stdout).reasons, ['timeout_mismatch']);
+    assert.equal(JSON.parse(mismatch.stdout).authorization, 'none');
+  }
   const result = await run(args, JSON.stringify({
     ...codexRegistration, enabled: false, disabled_reason: 'SYNTHETIC_SECRET',
     enabled_tools: ['SYNTHETIC_SECRET'], tool_timeout_sec: 60,
@@ -282,6 +292,7 @@ test('real CLI previews and checks piped settings before Nofax is initialized', 
   const codexPreview = invoke(['mcp-config', 'codex']);
   assert.equal(codexPreview.status, 0);
   assert.match(codexPreview.stdout, /^\[mcp_servers\.nofax\]/);
+  assert.match(codexPreview.stdout, /tool_timeout_sec = 300/);
   const codexCheck = invoke(['mcp-config', 'codex', '--check'], JSON.stringify(codexRegistration));
   assert.equal(codexCheck.status, 0);
   assert.equal(JSON.parse(codexCheck.stdout).authorization, 'none');

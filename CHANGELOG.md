@@ -18,6 +18,8 @@ All notable changes to Nofax will be documented here.
 
 ### Fixed
 
+- The Codex MCP registration preview specifies a 300-second tool timeout, leaving headroom for the default 240-second Nofax human-response wait. The offline check reports missing or different timeouts without changing native settings.
+
 - Reject fixed choices that differ only by emoji presentation selectors, which can appear identical on phones, without changing valid emoji labels or decision values.
 - The blocking JavaScript `requestChoice` API now rejects the reserved decision value `timeout` before sending a notification, so silence cannot be mistaken for an explicit human choice. Durable MCP choices still accept that value because their pending and resolved states are separate.
 - Local MCP interactive requests now return their original durable pending handle with `deliveryStatus: "uncertain"` when notification publication has an ambiguous outcome. Callers must wait on that handle rather than automatically resend; definitive rejection, secret-topic protection, and explicit human decision authority remain unchanged.
