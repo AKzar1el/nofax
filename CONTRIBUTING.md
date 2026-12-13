@@ -21,7 +21,16 @@ npm ci
 npm test
 npm run check
 npm pack --dry-run
+npm run test:package
 ```
+
+The package smoke check creates the actual npm tarball, installs it in a fresh
+temporary consumer directory, and runs CLI registration and MCP stdio fixtures
+against the installed files. npm may read public registry metadata on a cold
+cache; the Nofax fixtures use disposable local state and do not send
+notifications or register native clients. Passing this check does not qualify
+live delivery, human approval, or the separately distributed desktop extension
+or remote Worker. CI and the npm publication workflow run the same check.
 
 Worker development uses its own lockfile under `worker/` and requires Node.js 22 or newer.
 
