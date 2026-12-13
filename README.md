@@ -76,6 +76,22 @@ command itself never changes your configuration.
 
 ### 3. Test
 
+For an offline check of the installed local MCP server, run:
+
+```bash
+nofax test --mcp
+```
+
+This launches the bundled stdio entrypoint, negotiates the MCP protocol, checks
+the advertised local tools, and calls the read-only pending-list tool against
+fresh disposable state. It works before `nofax init` and does not read or alter
+your real request records, contact ntfy, or register a native client. The JSON
+reports each stage separately; exit code `0` requires all three checks to pass.
+Exit code `1` means the offline check did not succeed. Native client registration,
+notification delivery and human approval are explicitly `not_tested`, and
+`authorization` is always `none`. Use the client-specific registration checks
+below to inspect your native settings and the phone tests separately for delivery.
+
 ```bash
 nofax test
 ```
