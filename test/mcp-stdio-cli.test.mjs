@@ -93,6 +93,8 @@ test('packaged CLI entrypoint negotiates MCP over stdio and recovers request IDs
     );
     const wait = listing.result.tools.find((tool) => tool.name === 'nofax_wait_for_response');
     assert.equal(wait.annotations.readOnlyHint, false);
+    assert.deepEqual(wait.outputSchema.properties.kind?.enum, ['approval', 'choice', 'refinement']);
+    assert.ok(wait.outputSchema.required.includes('kind'));
     const notify = listing.result.tools.find((tool) => tool.name === 'nofax_notify');
     assert.match(notify.description, /never counts as approval/);
     assert.equal(notify.inputSchema.properties.priority.type, 'integer');
@@ -129,6 +131,41 @@ test('packaged CLI entrypoint negotiates MCP over stdio and recovers request IDs
     const invalid = await callHistory(5, { limit: 101 });
     assert.ok(invalid.error || invalid.result?.isError, 'invalid limit must fail');
     assert.deepEqual(await snapshot(), before);
+    assert.deepEqual(await readdir(isolatedHome), ['requests']);
+    // Recover terminal decisions through the actual stdio tool, without a
+    // transport configuration or any real notification. A choice named allow
+    // must remain distinguishable from approval in machine-readable output.
+    const choiceId = 'nfx_cccccccccccccccccccccccc';
+    await savePendingRequest({ home: isolatedHome, request: {
+      version: 1, requestId: choiceId, kind: 'choice', status: 'pending',
+      allowed: ['allow'], responseTopic, createdAt: earlierTime
+    } });
+    await resolveRequest({ home: isolatedHome, requestId: choiceId,
+      response: { decision: 'allow' }, resolvedAt: resolvedTime });
+    await resolveRequest({ home: isolatedHome, requestId: pendingId,
+      response: { decision: 'allow' }, resolvedAt: resolvedTime });
+    const beforeWait = await snapshot();
+    for (const [id, requestId, kind, decision] of [
+      [10, choiceId, 'choice', 'allow'],
+      [11, pendingId, 'approval', 'allow'],
+      [12, resolvedId, 'refinement', 'refine']
+    ]) {
+      send({ id, method: 'tools/call', params: {
+        name: 'nofax_wait_for_response', arguments: { requestId }
+      } });
+      const response = await receive();
+      assert.equal(response.id, id);
+      assert.equal(response.result?.isError, undefined);
+      const result = response.result.structuredContent;
+      assert.equal(result.status, 'resolved');
+      assert.equal(result.requestId, requestId);
+      assert.equal(result.kind, kind);
+      assert.equal(result.decision, decision);
+      assert.equal('responseTopic' in result, false);
+      if (kind === 'choice') assert.match(result.instruction, /Human choice received/);
+      assert.deepEqual(response.result.content, [{ type: 'text', text: JSON.stringify(result) }]);
+    }
+    assert.deepEqual(await snapshot(), beforeWait);
     assert.deepEqual(await readdir(isolatedHome), ['requests']);
     await writeFile(join(directory, resolvedId + '.terminal.json'), '{invalid');
     const corrupt = await callHistory(6, { kind: 'approval', limit: 1 });

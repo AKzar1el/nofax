@@ -522,6 +522,12 @@ The remote Worker notification interface is unchanged.
 
 Interactive requests return a durable request ID. `nofax_wait_for_response` performs a bounded wait; callers must repeat the wait while the request remains pending rather than infer approval.
 
+Each local MCP wait result includes the original request `kind` (`approval`,
+`choice`, or `refinement`), including after recovery. Treat only a resolved
+result with `kind: "approval"` and `decision: "allow"` as human approval of
+the matching original request, within the caller's existing authority. A
+choice value named `allow` is not approval. The remote Worker is unchanged.
+
 After an interruption, `nofax_list_pending` recovers unresolved request IDs.
 If the request may already have resolved, use `nofax_list_request_history`
 with optional `kind` (approval, choice, refinement), `status` (pending,
