@@ -25,6 +25,7 @@ const SERVER_INSTRUCTIONS = [
   'For any pending request, you MUST call nofax_wait_for_response with that requestId and repeat whenever it returns pending.',
   'Do not infer approval, continue a guarded action, claim completion, or substitute your own decision while a Nofax request is pending.',
   'Only a terminal human response authorizes the next step, and only within the authority the caller already had.',
+  'A wait result includes its original interaction kind. Only a resolved approval with decision allow represents approval; a choice named allow is not approval. Match the requestId to the original action.',
   'Request history is metadata only. Match a recovered requestId to the original request before using its response; never reuse a decision for a different action or infer approval from resolved status.',
   'If the terminal response is refine, apply the supplied refinement and request a new approval if the resulting action still requires approval.'
 ].join(' ');
@@ -49,6 +50,7 @@ const PENDING_OUTPUT_SCHEMA = z.object({
 const WAIT_OUTPUT_SCHEMA = z.object({
   status: z.enum(['pending', 'resolved']).describe('Whether the human request is still pending or has reached a terminal response.'),
   requestId: OUTPUT_REQUEST_ID,
+  kind: z.enum(['approval', 'choice', 'refinement']).describe('Original durable interaction mode. Only a resolved approval with decision allow represents approval; an ordinary choice named allow is not approval.'),
   mustWait: z.boolean().optional().describe('Present and true while the request remains pending.'),
   decision: z.string().min(1).max(80).optional().describe('Terminal human decision when resolved, such as allow, deny, refine, or an explicit choice value.'),
   text: z.string().min(1).max(2000).optional().describe('Human free-text refinement when the terminal decision is refine.'),
@@ -165,7 +167,7 @@ export function buildMcpServer({ handlers = createMcpToolHandlers() } = {}) {
     'nofax_wait_for_response',
     {
       title: 'Wait for Nofax human response',
-      description: 'Long-poll a durable Nofax request for up to 240 seconds. If the result is pending, you MUST call this tool again with the same requestId. Repeat indefinitely until a terminal response is returned or the user explicitly changes/cancels the goal. Do not continue the guarded action while pending.',
+      description: 'Long-poll a durable Nofax request for up to 240 seconds. If the result is pending, you MUST call this tool again with the same requestId. Repeat indefinitely until a terminal response is returned or the user explicitly changes/cancels the goal. Do not continue the guarded action while pending. Only a resolved result with kind approval and decision allow represents approval; match the requestId to the original action.',
       inputSchema: z.object({
         requestId: z.string().min(24).max(84).describe('Durable request handle returned by a nofax_request_* tool.'),
         waitSeconds: z.number().int().min(1).max(240).optional().describe('Maximum seconds to long-poll during this call; defaults to 240. A timeout still returns pending, never approval.')
@@ -173,7 +175,7 @@ export function buildMcpServer({ handlers = createMcpToolHandlers() } = {}) {
       outputSchema: WAIT_OUTPUT_SCHEMA,
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true }
     },
-    async (args) => result(await handlers.waitForResponse(args))
+    async (args) => result(await handlers.waitForResponse(args, { includeKind: true }))
   );
 
   server.registerTool(

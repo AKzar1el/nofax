@@ -3,13 +3,14 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import * as z from 'zod/v4';
 import { buildMcpServer, MCP_TOOL_NAMES } from '../src/mcp-server.mjs';
+import { createMcpToolHandlers } from '../src/mcp-tools.mjs';
 
 const handlers = {
   notify: async () => ({ status: 'sent' }),
   requestApproval: async () => ({ status: 'pending', requestId: 'req_123456789012345678901234', mustWait: true, instruction: 'Wait for the human.' }),
   requestChoice: async () => ({ status: 'pending', requestId: 'req_123456789012345678901234', mustWait: true, instruction: 'Wait for the human.' }),
   requestRefinement: async () => ({ status: 'pending', requestId: 'req_123456789012345678901234', mustWait: true, instruction: 'Wait for the human.' }),
-  waitForResponse: async () => ({ status: 'resolved', requestId: 'req_123456789012345678901234', decision: 'allow', instruction: 'Human approved this request.' }),
+  waitForResponse: async () => ({ status: 'resolved', requestId: 'req_123456789012345678901234', kind: 'approval', decision: 'allow', instruction: 'Human approved this request.' }),
   getRequest: async () => ({
     status: 'ok',
     request: {
@@ -77,7 +78,7 @@ test('desktop extension advertises the same local recovery surface', async () =>
   const server = buildMcpServer({ handlers });
   try {
     assert.deepEqual(manifest.tools.map(tool => tool.name), [...MCP_TOOL_NAMES]);
-    for (const name of ['nofax_notify', 'nofax_get_request', 'nofax_list_request_history']) {
+    for (const name of ['nofax_notify', 'nofax_wait_for_response', 'nofax_get_request', 'nofax_list_request_history']) {
       assert.equal(manifest.tools.find(tool => tool.name === name).description,
         server._registeredTools[name].description);
     }
@@ -212,6 +213,40 @@ test('all interactive MCP tools accept an uncertain-delivery pending result', as
       assert.equal(z.toJSONSchema(tool.outputSchema).properties.deliveryStatus.const, 'uncertain');
       await assert.doesNotReject(server.validateToolOutput(tool, response, name));
     }
+  } finally {
+    await server.close();
+  }
+});
+
+test('local MCP wait preserves kind on bounded pending results without granting approval', async () => {
+  const requestId = 'nfx_123456789012345678901234';
+  let elapsed = 0;
+  let polls = 0;
+  let confirmations = 0;
+  const server = buildMcpServer({ handlers: createMcpToolHandlers({
+    loadRequestImpl: async () => ({
+      requestId, kind: 'choice', status: 'pending', allowed: ['allow'],
+      responseTopic: 'nofax_r_abcdefghijklmnopqrstuvwxyz123456',
+      server: 'https://ntfy.sh', topic: 'nofax_abcdefghijklmnopqrstuvwxyz123456'
+    }),
+    pollRemoteResponseImpl: async () => { polls++; return null; },
+    sendResponseConfirmationImpl: async () => { confirmations++; },
+    elapsedNowImpl: () => elapsed,
+    sleepImpl: async (ms) => { elapsed += ms; }
+  }) });
+  try {
+    const tool = server._registeredTools.nofax_wait_for_response;
+    const response = await tool.handler({ requestId, waitSeconds: 1 });
+    const pending = response.structuredContent;
+    assert.equal(pending.status, 'pending');
+    assert.equal(pending.kind, 'choice');
+    assert.equal(pending.requestId, requestId);
+    assert.equal(pending.mustWait, true);
+    assert.equal('decision' in pending, false);
+    assert.equal('responseTopic' in pending, false);
+    assert.equal(polls, 1);
+    assert.equal(confirmations, 0);
+    await assert.doesNotReject(server.validateToolOutput(tool, response, 'nofax_wait_for_response'));
   } finally {
     await server.close();
   }

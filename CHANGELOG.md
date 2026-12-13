@@ -6,6 +6,8 @@ All notable changes to Nofax will be documented here.
 
 ### Added
 
+- Local MCP wait results include the originating request kind in both pending and resolved responses, so recovering an ordinary choice named `allow` cannot be confused with an approval by structured consumers.
+
 - `nofax test --durable-round-trip` verifies a diagnostic phone choice through the local durable request path and provides its recovery handle before waiting. It never requests approval or grants authority.
 
 - Blocking `nofax approve --allow-refine` can offer an optional third phone action for feedback. Refinement returns exit code 4, never approval; binary approval and native hooks remain unchanged.
