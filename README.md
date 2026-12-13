@@ -553,6 +553,15 @@ result with `kind: "approval"` and `decision: "allow"` as human approval of
 the matching original request, within the caller's existing authority. A
 choice value named `allow` is not approval. The remote Worker is unchanged.
 
+For offline recovery using the same structured wait result, call the local MCP
+tool with `{"requestId":"REQUEST_ID","localOnly":true}` (replace the placeholder
+with the original durable ID). This reads the recorded decision once without
+contacting ntfy, sending a confirmation, or changing the request. It returns
+pending if no terminal decision is stored locally; this does not prove that the
+phone has not responded. Omit `localOnly` to collect the response and repeat
+while pending. Do not combine `localOnly: true` with `waitSeconds`. The default
+wait and the remote Worker are unchanged.
+
 After an interruption, `nofax_list_pending` recovers unresolved request IDs.
 If the request may already have resolved, use `nofax_list_request_history`
 with optional `kind` (approval, choice, refinement), `status` (pending,

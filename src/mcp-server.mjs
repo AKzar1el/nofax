@@ -23,6 +23,7 @@ const SERVER_INSTRUCTIONS = [
   'Every nofax_request_* call returns a durable pending requestId.',
   'If a pending result reports deliveryStatus uncertain, the phone notification may already have arrived. Do not resend the request automatically; recover using that exact requestId.',
   'For any pending request, you MUST call nofax_wait_for_response with that requestId and repeat whenever it returns pending.',
+  'Use localOnly true only to inspect a recorded response without contacting ntfy; if pending, omit localOnly to collect the human response. Do not combine localOnly true with waitSeconds.',
   'Do not infer approval, continue a guarded action, claim completion, or substitute your own decision while a Nofax request is pending.',
   'Only a terminal human response authorizes the next step, and only within the authority the caller already had.',
   'A wait result includes its original interaction kind. Only a resolved approval with decision allow represents approval; a choice named allow is not approval. Match the requestId to the original action.',
@@ -167,15 +168,19 @@ export function buildMcpServer({ handlers = createMcpToolHandlers() } = {}) {
     'nofax_wait_for_response',
     {
       title: 'Wait for Nofax human response',
-      description: 'Long-poll a durable Nofax request for up to 240 seconds. If the result is pending, you MUST call this tool again with the same requestId. Repeat indefinitely until a terminal response is returned or the user explicitly changes/cancels the goal. Do not continue the guarded action while pending. Only a resolved result with kind approval and decision allow represents approval; match the requestId to the original action.',
+      description: 'Long-poll a durable Nofax request for up to 240 seconds, or use localOnly true to inspect an already recorded response without contacting ntfy. If the result is pending, you MUST call this tool again with the same requestId (omit localOnly to collect a phone response). Repeat indefinitely until a terminal response is returned or the user explicitly changes/cancels the goal. Do not continue the guarded action while pending. Only a resolved result with kind approval and decision allow represents approval; match the requestId to the original action.',
       inputSchema: z.object({
         requestId: z.string().min(24).max(84).describe('Durable request handle returned by a nofax_request_* tool.'),
-        waitSeconds: z.number().int().min(1).max(240).optional().describe('Maximum seconds to long-poll during this call; defaults to 240. A timeout still returns pending, never approval.')
+        waitSeconds: z.number().int().min(1).max(240).optional().describe('Maximum seconds to long-poll during this call; defaults to 240. A timeout still returns pending, never approval. Do not combine with localOnly true.'),
+        localOnly: z.boolean().optional().describe('When true, read the local durable result once without polling, sending confirmations or changing state. Pending is never approval. Omit this flag to collect a response; do not combine true with waitSeconds.')
       }),
       outputSchema: WAIT_OUTPUT_SCHEMA,
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true }
     },
-    async (args) => result(await handlers.waitForResponse(args, { includeKind: true }))
+    async ({ localOnly, ...args }) => {
+      if (localOnly === true && args.waitSeconds !== undefined) throw new Error('NOFAX_REQUEST_WAIT_MODE_CONFLICT');
+      return result(await handlers.waitForResponse(args, { includeKind: true, localOnly: localOnly === true }));
+    }
   );
 
   server.registerTool(

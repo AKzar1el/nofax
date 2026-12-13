@@ -6,6 +6,8 @@ All notable changes to Nofax will be documented here.
 
 ### Added
 
+- Local MCP `nofax_wait_for_response` accepts `localOnly: true` for offline recovery of recorded decisions in the normal wait result format, matching CLI `request-wait --local-only`. It never polls, writes state, or sends a confirmation; pending remains non-authorizing.
+
 - `nofax test --mcp` verifies the installed local stdio server's protocol handshake, tool discovery and read-only request listing against disposable state, without sending a notification or claiming native-client qualification or human approval.
 
 - Local MCP wait results include the originating request kind in both pending and resolved responses, so recovering an ordinary choice named `allow` cannot be confused with an approval by structured consumers.

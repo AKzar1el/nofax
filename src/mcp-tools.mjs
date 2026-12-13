@@ -264,8 +264,11 @@ export function createMcpToolHandlers(overrides = {}) {
       const terminal = (request) => withKind(terminalResult(request), request);
       let request = await deps.loadRequestImpl({ home: deps.home, env: deps.env, requestId });
       if (request.status === 'resolved') return terminal(request);
-      // Local CLI inspection never loads transport configuration or polls ntfy.
-      if (localOnly) return withKind(pendingResult(request.requestId), request);
+      // Local inspection never loads transport configuration or polls ntfy.
+      if (localOnly) return withKind({
+        ...pendingResult(request.requestId),
+        instruction: `No terminal response is recorded locally. Do not infer approval or resend the request. Call nofax_wait_for_response with requestId "${request.requestId}" and omit localOnly to collect the human response; repeat while pending.`
+      }, request);
 
       const current = request.server && request.topic
         ? { server: request.server, topic: request.topic }

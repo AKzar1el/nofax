@@ -133,6 +133,8 @@ test('packaged CLI entrypoint negotiates MCP over stdio and recovers request IDs
     );
     const wait = listing.result.tools.find((tool) => tool.name === 'nofax_wait_for_response');
     assert.equal(wait.annotations.readOnlyHint, false);
+    assert.equal(wait.inputSchema.properties.localOnly.type, 'boolean');
+    assert.equal(wait.inputSchema.required.includes('localOnly'), false);
     assert.deepEqual(wait.outputSchema.properties.kind?.enum, ['approval', 'choice', 'refinement']);
     assert.ok(wait.outputSchema.required.includes('kind'));
     const notify = listing.result.tools.find((tool) => tool.name === 'nofax_notify');
@@ -172,6 +174,29 @@ test('packaged CLI entrypoint negotiates MCP over stdio and recovers request IDs
     assert.ok(invalid.error || invalid.result?.isError, 'invalid limit must fail');
     assert.deepEqual(await snapshot(), before);
     assert.deepEqual(await readdir(isolatedHome), ['requests']);
+    // Inspect an unresolved record with no transport configuration. The
+    // offline mode must neither poll nor mutate durable request state.
+    send({ id: 13, method: 'tools/call', params: {
+      name: 'nofax_wait_for_response', arguments: { requestId: pendingId, localOnly: true }
+    } });
+    const localPending = await receive();
+    assert.equal(localPending.id, 13);
+    assert.equal(localPending.result?.isError, undefined);
+    const snapshotResult = localPending.result.structuredContent;
+    assert.equal(snapshotResult.status, 'pending');
+    assert.equal(snapshotResult.kind, 'approval');
+    assert.equal(snapshotResult.requestId, pendingId);
+    assert.equal(snapshotResult.mustWait, true);
+    assert.equal('decision' in snapshotResult, false);
+    assert.equal('responseTopic' in snapshotResult, false);
+    assert.match(snapshotResult.instruction, /omit localOnly/);
+    send({ id: 14, method: 'tools/call', params: {
+      name: 'nofax_wait_for_response', arguments: { requestId: pendingId, localOnly: true, waitSeconds: 1 }
+    } });
+    const conflict = await receive();
+    assert.equal(conflict.id, 14);
+    assert.ok(conflict.error || conflict.result?.isError, 'conflicting wait modes must fail');
+    assert.deepEqual(await snapshot(), before);
     // Recover terminal decisions through the actual stdio tool, without a
     // transport configuration or any real notification. A choice named allow
     // must remain distinguishable from approval in machine-readable output.
@@ -191,7 +216,7 @@ test('packaged CLI entrypoint negotiates MCP over stdio and recovers request IDs
       [12, resolvedId, 'refinement', 'refine']
     ]) {
       send({ id, method: 'tools/call', params: {
-        name: 'nofax_wait_for_response', arguments: { requestId }
+        name: 'nofax_wait_for_response', arguments: { requestId, localOnly: true }
       } });
       const response = await receive();
       assert.equal(response.id, id);
