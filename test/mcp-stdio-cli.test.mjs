@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { mkdtemp, readdir, readFile, rm, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -8,7 +8,47 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createInterface } from 'node:readline';
 import { MCP_TOOL_NAMES } from '../src/mcp-server.mjs';
+import { testMcpStdio } from '../src/mcp-self-test.mjs';
 import { savePendingRequest, resolveRequest } from '../src/requests.mjs';
+
+test('installed CLI can check MCP stdio without configuration, delivery or human authority', { timeout: 20000 }, async (t) => {
+  const cli = fileURLToPath(new URL('../bin/nofax.mjs', import.meta.url));
+  const home = await mkdtemp(join(tmpdir(), 'nofax-self-test-caller-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const original = '{"private":"SYNTHETIC_CONFIG_MARKER", broken';
+  await writeFile(join(home, 'config.json'), original);
+  const run = (...args) => spawnSync(process.execPath, [cli, 'test', ...args], {
+    encoding: 'utf8', windowsHide: true, timeout: 15000,
+    env: { ...process.env, NOFAX_HOME: home }
+  });
+  const result = run('--mcp');
+  assert.ifError(result.error);
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(JSON.parse(result.stdout), {
+    mcpStdio: 'verified', handshake: 'verified', toolDiscovery: 'verified',
+    readOnlyCheck: 'verified', nativeClient: 'not_tested',
+    notificationDelivery: 'not_tested', humanApproval: 'not_tested', authorization: 'none'
+  });
+  assert.equal(result.stderr, '');
+  for (const flags of [['--mcp', '--round-trip'], ['--mcp', '--mcp']]) {
+    const invalid = run(...flags);
+    assert.ifError(invalid.error);
+    assert.equal(invalid.status, 1);
+    assert.equal(invalid.stdout, '');
+    assert.match(invalid.stderr, /NOFAX_(TEST_MODE_CONFLICT|DUPLICATE_FLAG)/);
+  }
+  assert.deepEqual(await readdir(home), ['config.json']);
+  assert.equal(await readFile(join(home, 'config.json'), 'utf8'), original);
+});
+
+test('MCP self-test fails closed on a server identity mismatch', { timeout: 15000 }, async () => {
+  const result = await testMcpStdio('0.0.0-unexpected');
+  assert.deepEqual(result, {
+    mcpStdio: 'failed', handshake: 'failed', toolDiscovery: 'not_tested',
+    readOnlyCheck: 'not_tested', nativeClient: 'not_tested',
+    notificationDelivery: 'not_tested', humanApproval: 'not_tested', authorization: 'none'
+  });
+});
 
 test('packaged CLI entrypoint negotiates MCP over stdio and recovers request IDs without authority', { timeout: 20000 }, async (t) => {
   const cli = fileURLToPath(new URL('../bin/nofax.mjs', import.meta.url));

@@ -6,6 +6,8 @@ All notable changes to Nofax will be documented here.
 
 ### Added
 
+- `nofax test --mcp` verifies the installed local stdio server's protocol handshake, tool discovery and read-only request listing against disposable state, without sending a notification or claiming native-client qualification or human approval.
+
 - Local MCP wait results include the originating request kind in both pending and resolved responses, so recovering an ordinary choice named `allow` cannot be confused with an approval by structured consumers.
 
 - `nofax test --durable-round-trip` verifies a diagnostic phone choice through the local durable request path and provides its recovery handle before waiting. It never requests approval or grants authority.

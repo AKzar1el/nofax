@@ -90,6 +90,11 @@ topics, including surviving terminal-only records. Match a recovered handle to
 the original request before obtaining its response. The history list grants no
 decision authority and is not exposed by the remote Worker.
 
+`nofax test --mcp` exercises the installed local stdio entrypoint, tool discovery,
+and an empty read-only pending scan against a fresh disposable home. It verifies
+the local protocol surface separately from native client registration, live
+notification delivery, and human decisions.
+
 ## Remote Worker
 
 The optional `worker/` package uses stateless Streamable HTTP for MCP and a SQLite-backed Durable Object for existing request data.
