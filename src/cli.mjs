@@ -10,7 +10,7 @@ import { handleGeminiHook } from './adapters/gemini.mjs';
 import { redactDiagnosticSecrets } from './protocol.mjs';
 import { isExactDecimalNumber, parseUniqueEnvelope } from './json-envelope.mjs';
 
-const HELP = `nofax - remote approvals and notifications for coding agents\n\nUsage:\n  nofax --version\n  nofax init [--server URL] [--topic TOPIC] [--timeout SECONDS] [--force]\n  nofax doctor\n  nofax test [--round-trip]\n  nofax test --refinement-round-trip\n  nofax test --durable-round-trip\n  nofax test --mcp\n  nofax pending [--limit N]\n  nofax request-status REQUEST_ID\n  nofax request-history [--limit N] [--kind approval|choice|refinement] [--status pending|resolved]\n  nofax request-start approval [--title TITLE] [--allow-refine] (MESSAGE... | --stdin)\n  nofax request-start refinement [--title TITLE] (MESSAGE... | --stdin)\n  nofax request-start choice [--title TITLE] (--option VALUE | --labeled-option VALUE LABEL)... (MESSAGE... | --stdin)\n  nofax request-wait REQUEST_ID [--wait-seconds N | --local-only]\n  nofax notify [--title TITLE] [--priority 1-5] (MESSAGE... | --stdin)\n  nofax approve [--title TITLE] [--timeout SECONDS] [--allow-refine] (MESSAGE... | --stdin)\n  nofax choice [--title TITLE] [--timeout SECONDS] (--option VALUE | --labeled-option VALUE LABEL)... (MESSAGE... | --stdin)\n  nofax refine [--title TITLE] [--timeout SECONDS] (MESSAGE... | --stdin)\n  nofax mcp\n  nofax mcp-config <vscode|gemini|claude-code|pi|codex> [--npx-cmd] [--check [--explain]]\n  nofax config [--show-topic]\n  nofax hook-config <claude|codex|gemini> [--nofax-cmd] [--check]\n  nofax hook claude\n  nofax hook codex\n  nofax hook gemini\n\nUse --stdin to read a UTF-8 message until EOF instead of positional text.\nBlocking approve, choice and refine accept a one-off response timeout (5-3600 seconds).\n\nEnvironment:\n  NOFAX_HOME   Override ~/.nofax\n`;
+const HELP = `nofax - remote approvals and notifications for coding agents\n\nUsage:\n  nofax --version\n  nofax init [--server URL] [--topic TOPIC] [--timeout SECONDS] [--force]\n  nofax doctor\n  nofax test [--round-trip]\n  nofax test --refinement-round-trip\n  nofax test --durable-round-trip\n  nofax test --mcp\n  nofax pending [--limit N]\n  nofax request-status REQUEST_ID\n  nofax request-history [--limit N] [--kind approval|choice|refinement] [--status pending|resolved]\n  nofax request-start approval [--title TITLE] [--allow-refine] (MESSAGE... | --stdin)\n  nofax request-start refinement [--title TITLE] (MESSAGE... | --stdin)\n  nofax request-start choice [--title TITLE] (--option VALUE | --labeled-option VALUE LABEL)... (MESSAGE... | --stdin)\n  nofax request-wait REQUEST_ID [--wait-seconds N | --local-only]\n  nofax notify [--title TITLE] [--priority 1-5] (MESSAGE... | --stdin)\n  nofax approve [--title TITLE] [--timeout SECONDS] [--allow-refine] (MESSAGE... | --stdin)\n  nofax choice [--title TITLE] [--timeout SECONDS] (--option VALUE | --labeled-option VALUE LABEL)... (MESSAGE... | --stdin)\n  nofax refine [--title TITLE] [--timeout SECONDS] (MESSAGE... | --stdin)\n  nofax mcp\n  nofax mcp-config <vscode|gemini|claude-code|pi|codex> [--npx-cmd] [--check [--explain]]\n  nofax config [--show-topic]\n  nofax hook-config <claude|codex|gemini> [--nofax-cmd] [--check [--explain]]\n  nofax hook claude\n  nofax hook codex\n  nofax hook gemini\n\nUse --stdin to read a UTF-8 message until EOF instead of positional text.\nBlocking approve, choice and refine accept a one-off response timeout (5-3600 seconds).\n\nEnvironment:\n  NOFAX_HOME   Override ~/.nofax\n`;
 
 const PACKAGE_JSON_URL = new URL('../package.json', import.meta.url);
 const MAX_HOOK_STDIN_BYTES = 1024 * 1024;
@@ -391,12 +391,13 @@ function hookConfigPreview(adapter, timeoutSeconds, nofaxCmd) {
   } };
 }
 
-function checkHookConfig(settings, preview, adapter) {
+function checkHookConfig(settings, preview, adapter, explain = false) {
   const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
   if (!isObject(settings) || (Object.hasOwn(settings, 'hooks') && !isObject(settings.hooks))) {
     throw new Error('NOFAX_HOOK_SETTINGS_INVALID');
   }
   const events = {};
+  const reasons = {};
   // Both generated launcher forms invoke the same adapter. Count both so
   // installing the Windows preview alongside the default cannot pass a check.
   const commands = new Set([`nofax hook ${adapter}`, `nofax.cmd hook ${adapter}`]);
@@ -406,6 +407,7 @@ function checkHookConfig(settings, preview, adapter) {
     const expectedHook = expectedGroup.hooks[0];
     let count = 0;
     let matches = false;
+    let candidateReasons = [];
     for (const group of groups) {
       if (!isObject(group) || !Array.isArray(group.hooks)) throw new Error('NOFAX_HOOK_SETTINGS_INVALID');
       for (const hook of group.hooks) {
@@ -416,14 +418,36 @@ function checkHookConfig(settings, preview, adapter) {
         // its behavior. Other hooks may coexist, but do not validate them.
         if (group.matcher === expectedGroup.matcher && Object.keys(group).length === 2 &&
             isDeepStrictEqual(hook, expectedHook)) matches = true;
+        if (explain) {
+          candidateReasons = [];
+          if (group.matcher !== expectedGroup.matcher) candidateReasons.push('matcher_mismatch');
+          for (const [field, reason] of [
+            ['command', 'launcher_mismatch'], ['type', 'type_mismatch'],
+            ['name', 'name_mismatch'], ['timeout', 'timeout_mismatch'],
+            ['statusMessage', 'status_message_mismatch']
+          ]) {
+            if (Object.hasOwn(expectedHook, field) && !isDeepStrictEqual(hook[field], expectedHook[field])) {
+              candidateReasons.push(reason);
+            }
+          }
+          if (Object.keys(group).some(field => field !== 'matcher' && field !== 'hooks') ||
+              Object.keys(hook).some(field => !Object.hasOwn(expectedHook, field))) {
+            candidateReasons.push('custom_settings');
+          }
+        }
       }
     }
     events[event] = count === 0 ? 'missing' : count > 1 ? 'duplicate' : matches ? 'matches' : 'different';
+    if (explain) {
+      reasons[event] = count === 0 ? ['entry_missing'] : count > 1 ? ['duplicate_entries']
+        : matches ? [] : candidateReasons.length ? candidateReasons : ['custom_settings'];
+    }
   }
   return {
     settingsCheck: Object.values(events).every((status) => status === 'matches') ? 'matches_preview' : 'needs_attention',
     authorization: 'none',
-    events
+    events,
+    ...(explain ? { reasons } : {})
   };
 }
 
@@ -978,13 +1002,14 @@ export async function runCli(args, overrides = {}) {
     }
 
     if (command === 'hook-config') {
-      const { flags, positionals } = parseArgs(args.slice(1), ['--nofax-cmd', '--check']);
+      const { flags, positionals } = parseArgs(args.slice(1), ['--nofax-cmd', '--check', '--explain']);
       const [adapter, ...rest] = positionals;
       if (!adapter) throw new Error('NOFAX_HOOK_REQUIRED');
       rejectUnexpectedArgs(rest);
       if (!['claude', 'codex', 'gemini'].includes(adapter)) {
         throw new Error('NOFAX_HOOK_UNSUPPORTED');
       }
+      if (flags.explain && !flags.check) throw new Error('NOFAX_HOOK_EXPLAIN_REQUIRES_CHECK');
       let config;
       try {
         config = await rawLoadConfig({ env: deps.env });
@@ -1007,7 +1032,7 @@ export async function runCli(args, overrides = {}) {
         } catch {
           throw new Error('NOFAX_HOOK_SETTINGS_INVALID');
         }
-        const result = checkHookConfig(settings, preview, adapter);
+        const result = checkHookConfig(settings, preview, adapter, flags.explain);
         writeJson(deps.stdout, result);
         return result.settingsCheck === 'matches_preview' ? 0 : 1;
       }

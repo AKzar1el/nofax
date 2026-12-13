@@ -633,6 +633,12 @@ events as `matches`, `missing`, `different`, or `duplicate`. Exit code
 `0` means the exact generated entries were found once per expected event;
 `1` means attention is needed or the input/configuration was invalid.
 For Gemini this catches a stale preview timeout after a configuration change.
+Add `--explain` to `--check` for per-event reason codes (for example,
+`timeout_mismatch`, `launcher_mismatch`, `matcher_mismatch`, or
+`duplicate_entries`). Only reason codes are returned, never actual settings
+values. The check and exit codes are unchanged, and custom launchers are
+still not interpreted. Use the generated preview to inspect the expected
+entry before editing your own configuration.
 Equivalent custom commands, matchers or additional fields may be reported as
 missing or different; the check intentionally does not interpret them.
 It never echoes your settings, edits files, contacts ntfy, or grants approval.

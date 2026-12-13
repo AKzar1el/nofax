@@ -6,6 +6,8 @@ All notable changes to Nofax will be documented here.
 
 ### Added
 
+- `nofax hook-config --check --explain` reports redacted per-event mismatch reasons for Claude Code, Codex and Gemini hook settings without changing the existing check result or native configuration.
+
 - Local MCP `nofax_wait_for_response` accepts `localOnly: true` for offline recovery of recorded decisions in the normal wait result format, matching CLI `request-wait --local-only`. It never polls, writes state, or sends a confirmation; pending remains non-authorizing.
 
 - `nofax test --mcp` verifies the installed local stdio server's protocol handshake, tool discovery and read-only request listing against disposable state, without sending a notification or claiming native-client qualification or human approval.

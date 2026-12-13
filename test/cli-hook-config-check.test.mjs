@@ -112,6 +112,63 @@ test('hook-config --check does not equate wrong matcher or extra hook fields wit
   assert.equal(JSON.parse(disabled.stdout).events.PermissionRequest, 'different');
 });
 
+test('hook-config --explain returns only per-event reason codes for every adapter', async () => {
+  for (const adapter of ['claude', 'codex', 'gemini']) {
+    const preview = JSON.parse((await run(['hook-config', adapter])).stdout);
+    const args = ['hook-config', adapter, '--check', '--explain'];
+    const [event] = Object.keys(preview.hooks);
+    const exact = await run(args, JSON.stringify(preview));
+    assert.equal(exact.code, 0);
+    assert.deepEqual(JSON.parse(exact.stdout).reasons, Object.fromEntries(Object.keys(preview.hooks).map(key => [key, []])));
+
+    const missing = await run(args, '{}');
+    assert.equal(missing.code, 1);
+    assert.deepEqual(JSON.parse(missing.stdout).reasons[event], ['entry_missing']);
+
+    const group = preview.hooks[event][0];
+    const hook = group.hooks[0];
+    group.matcher = 'SYNTHETIC_SECRET';
+    hook.command = `nofax.cmd hook ${adapter}`;
+    hook.type = 'SYNTHETIC_SECRET';
+    hook.custom = 'SYNTHETIC_SECRET';
+    const expected = ['matcher_mismatch', 'launcher_mismatch', 'type_mismatch'];
+    if (adapter === 'gemini') {
+      hook.name = 'SYNTHETIC_SECRET';
+      hook.timeout -= 1000;
+      expected.push('name_mismatch', 'timeout_mismatch');
+    }
+    if (adapter === 'codex') {
+      hook.statusMessage = 'SYNTHETIC_SECRET';
+      expected.push('status_message_mismatch');
+    }
+    expected.push('custom_settings');
+    const different = await run(args, JSON.stringify(preview));
+    assert.equal(different.code, 1);
+    const output = JSON.parse(different.stdout);
+    assert.equal(output.events[event], 'different');
+    assert.equal(output.authorization, 'none');
+    assert.deepEqual(output.reasons[event], expected);
+    const plain = await run(['hook-config', adapter, '--check'], JSON.stringify(preview));
+    const { reasons, ...unchanged } = output;
+    assert.deepEqual(JSON.parse(plain.stdout), unchanged);
+    group.hooks.push(structuredClone(hook));
+    const duplicate = await run(args, JSON.stringify(preview));
+    assert.equal(duplicate.code, 1);
+    assert.deepEqual(JSON.parse(duplicate.stdout).reasons[event], ['duplicate_entries']);
+  }
+});
+
+test('hook-config --explain requires --check and rejects invalid settings without disclosure', async () => {
+  const noCheck = await run(['hook-config', 'claude', '--explain']);
+  assert.equal(noCheck.code, 1);
+  assert.equal(noCheck.stdout, '');
+  assert.match(noCheck.stderr, /NOFAX_HOOK_EXPLAIN_REQUIRES_CHECK/);
+  const invalid = await run(['hook-config', 'claude', '--check', '--explain'], '{"hooks":"SYNTHETIC_SECRET"}');
+  assert.equal(invalid.code, 1);
+  assert.equal(invalid.stdout, '');
+  assert.match(invalid.stderr, /NOFAX_HOOK_SETTINGS_INVALID/);
+});
+
 test('hook-config --check rejects malformed, duplicate-key and oversized settings privately', async () => {
   for (const input of [
     'SYNTHETIC_SECRET', 'null', '[]', '{"hooks":null}', '{"hooks":{"PermissionRequest":{}}}',
@@ -143,6 +200,16 @@ test('real CLI reads piped settings without changing its local configuration', a
   assert.deepEqual(JSON.parse(checked.stdout), {
     settingsCheck: 'matches_preview', authorization: 'none',
     events: { BeforeTool: 'matches', Notification: 'matches' }
+  });
+  const stale = JSON.parse(preview.stdout);
+  stale.hooks.BeforeTool[0].hooks[0].timeout -= 1000;
+  const explained = invoke(['hook-config', 'gemini', '--check', '--explain'], JSON.stringify(stale));
+  assert.equal(explained.status, 1);
+  assert.equal(explained.stderr, '');
+  assert.deepEqual(JSON.parse(explained.stdout), {
+    settingsCheck: 'needs_attention', authorization: 'none',
+    events: { BeforeTool: 'different', Notification: 'matches' },
+    reasons: { BeforeTool: ['timeout_mismatch'], Notification: [] }
   });
   assert.equal(await readFile(configPath, 'utf8'), original);
   assert.deepEqual(await readdir(home), ['config.json']);
