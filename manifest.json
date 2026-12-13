@@ -51,7 +51,7 @@
     },
     {
       "name": "nofax_wait_for_response",
-      "description": "Long-poll a durable Nofax request for up to 240 seconds. If the result is pending, you MUST call this tool again with the same requestId. Repeat indefinitely until a terminal response is returned or the user explicitly changes/cancels the goal. Do not continue the guarded action while pending. Only a resolved result with kind approval and decision allow represents approval; match the requestId to the original action."
+      "description": "Long-poll a durable Nofax request for up to 240 seconds, or use localOnly true to inspect an already recorded response without contacting ntfy. If the result is pending, you MUST call this tool again with the same requestId (omit localOnly to collect a phone response). Repeat indefinitely until a terminal response is returned or the user explicitly changes/cancels the goal. Do not continue the guarded action while pending. Only a resolved result with kind approval and decision allow represents approval; match the requestId to the original action."
     },
     {
       "name": "nofax_get_request",
