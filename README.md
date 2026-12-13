@@ -380,6 +380,10 @@ Codex CLI can register the same stdio server:
 codex mcp add nofax -- npx -y nofax mcp
 ```
 
+After registration, review the `[mcp_servers.nofax]` section in your Codex
+configuration and set `tool_timeout_sec = 300` as shown in the preview below.
+Codex defaults to 60 seconds, shorter than Nofax's default 240-second wait.
+
 Gemini CLI can install the local MCP extension from this public repository:
 
 ```bash
@@ -439,7 +443,12 @@ codex mcp get nofax --json | nofax mcp-config codex --check
 On Windows, append `--npx-cmd` to both the preview and the check if the
 registration uses that command shim. The check expects an enabled stdio
 server with the previewed command and arguments and no custom environment,
-working directory, tool restrictions or timeout overrides. Custom settings
+working directory, tool restrictions or startup timeout override, and the
+previewed 300-second `tool_timeout_sec`. The explicit tool timeout leaves
+headroom for a bounded Nofax wait and response confirmation. See the
+[Codex configuration reference](https://developers.openai.com/codex/config-reference).
+An omitted or different tool timeout is reported as `timeout_mismatch` with
+`--explain`; custom settings, including a larger timeout,
 may be valid but will be reported as different. Missing registrations
 produce no usable JSON from Codex and must be configured first. The check
 does not print the input, edit configuration, launch a server, verify a
