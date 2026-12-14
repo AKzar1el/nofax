@@ -10,7 +10,7 @@ import { handleGeminiHook } from './adapters/gemini.mjs';
 import { redactDiagnosticSecrets } from './protocol.mjs';
 import { isExactDecimalNumber, parseUniqueEnvelope } from './json-envelope.mjs';
 
-const HELP = `nofax - remote approvals and notifications for coding agents\n\nUsage:\n  nofax --version\n  nofax init [--server URL] [--topic TOPIC] [--timeout SECONDS] [--force]\n  nofax doctor\n  nofax test [--round-trip]\n  nofax test --refinement-round-trip\n  nofax test --durable-round-trip\n  nofax test --mcp\n  nofax test --hooks\n  nofax test --offline\n  nofax pending [--limit N]\n  nofax request-status REQUEST_ID\n  nofax request-history [--limit N] [--kind approval|choice|refinement] [--status pending|resolved] [--since UTC] [--before UTC]\n  nofax request-start approval [--title TITLE] [--priority 1-5] [--allow-refine] (MESSAGE... | --stdin)\n  nofax request-start refinement [--title TITLE] [--priority 1-5] (MESSAGE... | --stdin)\n  nofax request-start choice [--title TITLE] [--priority 1-5] (--option VALUE | --labeled-option VALUE LABEL)... (MESSAGE... | --stdin)\n  nofax request-wait REQUEST_ID [--wait-seconds N | --local-only]\n  nofax notify [--title TITLE] [--priority 1-5] (MESSAGE... | --stdin)\n  nofax approve [--title TITLE] [--priority 1-5] [--timeout SECONDS] [--allow-refine] (MESSAGE... | --stdin)\n  nofax choice [--title TITLE] [--priority 1-5] [--timeout SECONDS] (--option VALUE | --labeled-option VALUE LABEL)... (MESSAGE... | --stdin)\n  nofax refine [--title TITLE] [--priority 1-5] [--timeout SECONDS] (MESSAGE... | --stdin)\n  nofax mcp\n  nofax mcp-config <vscode|gemini|claude-code|pi|codex> [--npx-cmd] [--check [--explain]]\n  nofax config [--show-topic]\n  nofax hook-config <claude|codex|gemini> [--nofax-cmd] [--check [--explain]]\n  nofax hook claude\n  nofax hook codex\n  nofax hook gemini\n\nUse --stdin to read a UTF-8 message until EOF instead of positional text.\nBlocking approve, choice and refine accept a one-off response timeout (5-3600 seconds).\n\nEnvironment:\n  NOFAX_HOME   Override ~/.nofax\n`;
+const HELP = `nofax - remote approvals and notifications for coding agents\n\nUsage:\n  nofax --version\n  nofax init [--server URL] [--topic TOPIC] [--timeout SECONDS] [--force]\n  nofax doctor\n  nofax test [--round-trip]\n  nofax test --refinement-round-trip\n  nofax test --durable-round-trip\n  nofax test --mcp\n  nofax test --hooks\n  nofax test --offline\n  nofax pending [--limit N]\n  nofax request-status REQUEST_ID\n  nofax request-history [--limit N] [--kind approval|choice|refinement] [--status pending|resolved] [--since UTC] [--before UTC]\n  nofax request-start approval [--title TITLE] [--priority 1-5] [--allow-refine] (MESSAGE... | --stdin)\n  nofax request-start refinement [--title TITLE] [--priority 1-5] (MESSAGE... | --stdin)\n  nofax request-start choice [--title TITLE] [--priority 1-5] (--option VALUE | --labeled-option VALUE LABEL)... (MESSAGE... | --stdin)\n  nofax request-wait REQUEST_ID [--expect-kind approval|choice|refinement] [--wait-seconds N | --local-only]\n  nofax notify [--title TITLE] [--priority 1-5] (MESSAGE... | --stdin)\n  nofax approve [--title TITLE] [--priority 1-5] [--timeout SECONDS] [--allow-refine] (MESSAGE... | --stdin)\n  nofax choice [--title TITLE] [--priority 1-5] [--timeout SECONDS] (--option VALUE | --labeled-option VALUE LABEL)... (MESSAGE... | --stdin)\n  nofax refine [--title TITLE] [--priority 1-5] [--timeout SECONDS] (MESSAGE... | --stdin)\n  nofax mcp\n  nofax mcp-config <vscode|gemini|claude-code|pi|codex> [--npx-cmd] [--check [--explain]]\n  nofax config [--show-topic]\n  nofax hook-config <claude|codex|gemini> [--nofax-cmd] [--check [--explain]]\n  nofax hook claude\n  nofax hook codex\n  nofax hook gemini\n\nUse --stdin to read a UTF-8 message until EOF instead of positional text.\nBlocking approve, choice and refine accept a one-off response timeout (5-3600 seconds).\n\nEnvironment:\n  NOFAX_HOME   Override ~/.nofax\n`;
 
 const PACKAGE_JSON_URL = new URL('../package.json', import.meta.url);
 const MAX_HOOK_STDIN_BYTES = 1024 * 1024;
@@ -173,7 +173,7 @@ function parseArgs(args, allowedFlags = []) {
       }
       continue;
     }
-    if (['--title', '--server', '--topic', '--timeout', '--limit', '--wait-seconds', '--kind', '--status', '--priority', '--since', '--before'].includes(value)) {
+    if (['--title', '--server', '--topic', '--timeout', '--limit', '--wait-seconds', '--expect-kind', '--kind', '--status', '--priority', '--since', '--before'].includes(value)) {
       if (!allowedFlags.includes(value)) throw new Error(`NOFAX_UNKNOWN_FLAG:${value}`);
       const key = value.slice(2);
       if (Object.hasOwn(flags, key)) throw new Error(`NOFAX_DUPLICATE_FLAG:${value}`);
@@ -748,10 +748,16 @@ export async function runCli(args, overrides = {}) {
     }
 
     if (command === 'request-wait') {
-      const { flags, positionals } = parseArgs(args.slice(1), ['--wait-seconds', '--local-only']);
+      const { flags, positionals } = parseArgs(args.slice(1), ['--wait-seconds', '--local-only', '--expect-kind']);
       if (positionals.length === 0) throw new Error('NOFAX_REQUEST_ID_REQUIRED');
       const [requestId, ...rest] = positionals;
       rejectUnexpectedArgs(rest);
+      const expectedKind = flags['expect-kind'];
+      if (expectedKind !== undefined && !['approval', 'choice', 'refinement'].includes(expectedKind)) {
+        throw new Error('NOFAX_REQUEST_KIND_INVALID');
+      }
+      const expected = expectedKind === undefined ? {} : { expectedKind };
+      const guardFlag = expectedKind === undefined ? '' : ` --expect-kind ${expectedKind}`;
       if (flags.localOnly && flags['wait-seconds'] !== undefined) {
         throw new Error('NOFAX_REQUEST_WAIT_MODE_CONFLICT');
       }
@@ -760,17 +766,18 @@ export async function runCli(args, overrides = {}) {
         throw new Error('NOFAX_MCP_WAIT_SECONDS_INVALID');
       }
       const result = flags.localOnly
-        ? await deps.waitForResponseImpl({ requestId }, { localOnly: true })
-        : await deps.waitForResponseImpl({ requestId, waitSeconds });
+        ? await deps.waitForResponseImpl({ requestId, ...expected }, { localOnly: true })
+        : await deps.waitForResponseImpl({ requestId, waitSeconds, ...expected });
       if (result.requestId !== requestId || !['approval', 'choice', 'refinement'].includes(result.kind)) {
         throw new Error('NOFAX_REQUEST_RESPONSE_INVALID');
       }
+      if (expectedKind !== undefined && result.kind !== expectedKind) throw new Error('NOFAX_REQUEST_KIND_MISMATCH');
       if (result.status === 'pending' && result.mustWait === true) {
         writeJson(deps.stdout, {
           status: 'pending', requestId, kind: result.kind, mustWait: true,
           instruction: flags.localOnly
-            ? `No terminal response is recorded locally. Do not infer approval or resend the request. Run nofax request-wait ${requestId} to collect a phone response, or repeat nofax request-wait ${requestId} --local-only to inspect local state.`
-            : `Do not infer approval or resend the request. Repeat nofax request-wait ${requestId} --wait-seconds ${waitSeconds} until a terminal response is recorded.`
+            ? `No terminal response is recorded locally. Do not infer approval or resend the request. Run nofax request-wait ${requestId}${guardFlag} to collect a phone response, or repeat nofax request-wait ${requestId}${guardFlag} --local-only to inspect local state.`
+            : `Do not infer approval or resend the request. Repeat nofax request-wait ${requestId}${guardFlag} --wait-seconds ${waitSeconds} until a terminal response is recorded.`
         });
         return 3;
       }

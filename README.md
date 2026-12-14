@@ -298,6 +298,14 @@ to the original action and respect existing authority; a previous approval
 does not authorize a different action. For metadata only, continue using
 `request-status` or `request-history`. The remote Worker is unchanged.
 
+When recovering a wait from a creation receipt, scripts can require its
+original interaction kind using `--expect-kind approval` (or `choice` or
+`refinement`), for example `nofax request-wait REQUEST_ID --expect-kind approval`.
+This works with either wait mode. A mismatch exits 1 before contacting ntfy
+or returning a decision; pending retry instructions preserve the kind guard.
+It is an additional check, not a substitute for matching the exact ID to
+the original action.
+
 For scripts that need to inspect a previously recorded decision without
 waiting for or contacting the phone, use:
 
@@ -600,6 +608,12 @@ between clients. Treat only a resolved
 result with `kind: "approval"` and `decision: "allow"` as human approval of
 the matching original request, within the caller's existing authority. A
 choice value named `allow` is not approval. The remote Worker is unchanged.
+
+When handing the receipt to another local MCP client, pass its original kind
+as `expectedKind`, for example `{"requestId":"REQUEST_ID","expectedKind":"approval"}`.
+A mismatch fails before transport or disclosure of any recorded decision.
+Repeat with the same ID and kind while pending. This also works with
+`localOnly: true` and does not authorize a different action with the same kind.
 
 For offline recovery using the same structured wait result, call the local MCP
 tool with `{"requestId":"REQUEST_ID","localOnly":true}` (replace the placeholder

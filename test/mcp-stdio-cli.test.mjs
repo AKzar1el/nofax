@@ -199,6 +199,8 @@ test('packaged CLI entrypoint negotiates MCP over stdio and recovers request IDs
     assert.equal(wait.annotations.readOnlyHint, false);
     assert.equal(wait.inputSchema.properties.localOnly.type, 'boolean');
     assert.equal(wait.inputSchema.required.includes('localOnly'), false);
+    assert.deepEqual(wait.inputSchema.properties.expectedKind.enum, ['approval', 'choice', 'refinement']);
+    assert.equal(wait.inputSchema.required.includes('expectedKind'), false);
     assert.deepEqual(wait.outputSchema.properties.kind?.enum, ['approval', 'choice', 'refinement']);
     assert.ok(wait.outputSchema.required.includes('kind'));
     const notify = listing.result.tools.find((tool) => tool.name === 'nofax_notify');
@@ -271,7 +273,7 @@ test('packaged CLI entrypoint negotiates MCP over stdio and recovers request IDs
     // Inspect an unresolved record with no transport configuration. The
     // offline mode must neither poll nor mutate durable request state.
     send({ id: 13, method: 'tools/call', params: {
-      name: 'nofax_wait_for_response', arguments: { requestId: pendingId, localOnly: true }
+      name: 'nofax_wait_for_response', arguments: { requestId: pendingId, localOnly: true, expectedKind: 'approval' }
     } });
     const localPending = await receive();
     assert.equal(localPending.id, 13);
@@ -284,6 +286,15 @@ test('packaged CLI entrypoint negotiates MCP over stdio and recovers request IDs
     assert.equal('decision' in snapshotResult, false);
     assert.equal('responseTopic' in snapshotResult, false);
     assert.match(snapshotResult.instruction, /omit localOnly/);
+    assert.match(snapshotResult.instruction, /Keep expectedKind "approval"/);
+    send({ id: 40, method: 'tools/call', params: {
+      name: 'nofax_wait_for_response', arguments: { requestId: pendingId, expectedKind: 'choice', waitSeconds: 1 }
+    } });
+    const kindMismatch = await receive();
+    assert.equal(kindMismatch.id, 40);
+    assert.ok(kindMismatch.error || kindMismatch.result?.isError);
+    assert.match(JSON.stringify(kindMismatch), /NOFAX_REQUEST_KIND_MISMATCH/);
+    assert.equal(kindMismatch.result?.structuredContent, undefined);
     send({ id: 14, method: 'tools/call', params: {
       name: 'nofax_wait_for_response', arguments: { requestId: pendingId, localOnly: true, waitSeconds: 1 }
     } });
@@ -310,7 +321,7 @@ test('packaged CLI entrypoint negotiates MCP over stdio and recovers request IDs
       [12, resolvedId, 'refinement', 'refine']
     ]) {
       send({ id, method: 'tools/call', params: {
-        name: 'nofax_wait_for_response', arguments: { requestId, localOnly: true }
+        name: 'nofax_wait_for_response', arguments: { requestId, localOnly: true, expectedKind: kind }
       } });
       const response = await receive();
       assert.equal(response.id, id);
@@ -323,6 +334,16 @@ test('packaged CLI entrypoint negotiates MCP over stdio and recovers request IDs
       assert.equal('responseTopic' in result, false);
       if (kind === 'choice') assert.match(result.instruction, /Human choice received/);
       assert.deepEqual(response.result.content, [{ type: 'text', text: JSON.stringify(result) }]);
+    }
+    for (const [id, expectedKind] of [[41, 'approval'], [42, 'invalid']]) {
+      send({ id, method: 'tools/call', params: {
+        name: 'nofax_wait_for_response', arguments: { requestId: resolvedId, localOnly: true, expectedKind }
+      } });
+      const response = await receive();
+      assert.equal(response.id, id);
+      assert.ok(response.error || response.result?.isError);
+      assert.equal(response.result?.structuredContent, undefined);
+      assert.doesNotMatch(JSON.stringify(response), /private human text/);
     }
     assert.deepEqual(await snapshot(), beforeWait);
     assert.deepEqual(await readdir(isolatedHome), ['requests']);
