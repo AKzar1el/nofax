@@ -70,10 +70,11 @@ for (const adapter of ['claude', 'codex', 'gemini']) {
   });
 }
 
-test('Windows hook launcher is explicit and restricted to hook-config', async () => {
+test('Windows launcher is explicit and restricted to configuration commands', async () => {
   for (const args of [
     ['hook-config', 'claude', '--nofax-cmd', '--nofax-cmd'],
-    ['mcp-config', 'vscode', '--nofax-cmd']
+    ['hook-config', 'claude', '--installed'],
+    ['doctor', '--nofax-cmd']
   ]) {
     const result = await run(args);
     assert.equal(result.code, 1);

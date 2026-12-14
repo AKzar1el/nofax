@@ -6,6 +6,8 @@ All notable changes to Nofax will be documented here.
 
 ### Added
 
+- Local MCP registration previews and checks support `--installed` and `--nofax-cmd` for an already installed Nofax CLI, retaining exact launcher comparisons and bounded-wait client timeouts without installing or starting a native client.
+
 - Local CLI `request-wait --expect-kind` and MCP `nofax_wait_for_response` with `expectedKind` let recovery callers require the original interaction kind from a creation receipt. Mismatches fail before polling or returning a stored decision; pending retry instructions preserve the guard. Exact request identity and existing authority remain required.
 
 - The combined `nofax test --offline` qualification now independently checks installed CLI durable recovery, including metadata-only inspection and the distinct exit codes for pending, ordinary choices, and synthetic Allow/Deny responses. It uses disposable records and grants no authority.
