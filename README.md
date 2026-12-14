@@ -1045,7 +1045,7 @@ npm ci
 npm run check
 ```
 
-CI qualifies Node.js 20, 22, and 24 for the local package. The Worker gate runs TypeScript, Vitest, a production-dependency audit, and a Wrangler deployment dry-run.
+CI qualifies Node.js 20, 22, and 24 for the local package on Linux. A separate Windows Node.js 22 job runs the installed npm package smoke test, including the actual `.cmd` launcher, offline MCP and CLI recovery, and synthetic hook fixtures. This does not qualify native client registration, live notification delivery, or human approval. The Worker gate runs TypeScript, Vitest, a production-dependency audit, and a Wrangler deployment dry-run.
 
 ## Project docs
 
