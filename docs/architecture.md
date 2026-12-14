@@ -91,9 +91,11 @@ the original request before obtaining its response. The history list grants no
 decision authority and is not exposed by the remote Worker.
 
 `nofax test --mcp` exercises the installed local stdio entrypoint, tool discovery,
-and an empty read-only pending scan against a fresh disposable home. It verifies
-the local protocol surface separately from native client registration, live
-notification delivery, and human decisions.
+pending listing, metadata-only history and inspection, and offline recovery of
+synthetic pending and terminal-only records against a fresh disposable home. It
+checks that the records are unchanged and that a choice named `allow` remains a
+choice, not approval. This verifies the local protocol surface separately from
+native client registration, live notification delivery, and human decisions.
 
 ## Remote Worker
 
