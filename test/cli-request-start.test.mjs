@@ -61,6 +61,7 @@ for (const [kind, flags, expectedAllowed, response, exit] of [
           const payload = JSON.parse(init.body);
           assert.equal(payload.title, 'Review');
           assert.equal(payload.message, 'Review the draft');
+          assert.equal(payload.priority, 5);
           const actions = payload.actions;
           assert.equal(actions.length, expectedAllowed.length);
           const records = await listPendingRequests({ home });
@@ -82,7 +83,7 @@ for (const [kind, flags, expectedAllowed, response, exit] of [
       },
       sendResponseConfirmationImpl: async () => true
     });
-    const output = await invoke(['request-start', kind, '--title', 'Review', ...flags, 'Review the draft'], {
+    const output = await invoke(['request-start', kind, '--title', 'Review', '--priority', '5', ...flags, 'Review the draft'], {
       requestStartImpl: startHandler(handler)
     });
     assert.equal(output.code, 3, output.stderr);

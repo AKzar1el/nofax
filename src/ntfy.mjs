@@ -466,6 +466,7 @@ export async function createRemoteRequest({
   message,
   options = [],
   includeRefine = false,
+  priority = 4,
   shortcutName = config.refineShortcutName ?? DEFAULT_REFINE_SHORTCUT,
   beforePublish = async () => {},
   publishTimeoutMs = DEFAULT_PUBLISH_TIMEOUT_MS,
@@ -474,6 +475,7 @@ export async function createRemoteRequest({
 }) {
   // Only an explicit boolean may change the authority granted by the phone actions.
   if (typeof includeRefine !== 'boolean') throw new Error('NOFAX_REFINEMENT_FLAG_INVALID');
+  validateNotificationPriority(priority);
   const server = normalizeServer(config.server);
   // Persistence can yield to callers that rotate their configuration. Keep
   // publication and the generated callback URLs on the validated transport.
@@ -522,7 +524,7 @@ export async function createRemoteRequest({
   await beforePublish(Object.freeze({ ...remote, allowed: Object.freeze([...allowed]) }));
   // The shared transport owns the monotonic deadline and preserves ambiguous
   // delivery classification so the persisted pending request remains recoverable.
-  await sendNotification({ config: transportConfig, title, message, actions, timeoutMs: publishTimeoutMs, fetchImpl, authToken });
+  await sendNotification({ config: transportConfig, title, message, actions, priority, timeoutMs: publishTimeoutMs, fetchImpl, authToken });
   return remote;
 }
 
@@ -789,6 +791,7 @@ async function requestDecision({
   options,
   kind,
   includeRefine = false,
+  priority = 4,
   fetchImpl = fetch,
   publishTimeoutMs = DEFAULT_PUBLISH_TIMEOUT_MS,
   timeoutMs = config.timeoutSeconds * 1000,
@@ -806,7 +809,7 @@ async function requestDecision({
     topic: validateTopic(config.topic),
     refineShortcutName: config.refineShortcutName
   };
-  const remote = await createRemoteRequest({ config: transportConfig, title, message, options, includeRefine, publishTimeoutMs, fetchImpl });
+  const remote = await createRemoteRequest({ config: transportConfig, title, message, options, includeRefine, priority, publishTimeoutMs, fetchImpl });
   const response = await waitRemoteResponse({
     config: transportConfig,
     ...remote,

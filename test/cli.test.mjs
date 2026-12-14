@@ -1776,7 +1776,7 @@ test('message commands preserve leading double-dash words after the option separ
 test('command-specific flags are rejected instead of silently ignored', async () => {
   for (const [args, unexpectedFlag] of [
     [['notify', '--server', 'https://example.com', 'hello'], '--server'],
-    [['approve', '--priority', '5', 'ship it'], '--priority'],
+    [['approve', '--limit', '5', 'ship it'], '--limit'],
     [['refine', '--topic', 'nofax_abcdefghijklmnopqrstuvwxyzABCDEF', 'rewrite it'], '--topic']
   ]) {
     const stdout = capture();

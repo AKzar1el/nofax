@@ -119,7 +119,8 @@ export function buildMcpServer({ handlers = createMcpToolHandlers() } = {}) {
       inputSchema: z.object({
         title: z.string().min(1).max(120).optional().describe('Optional approval prompt title shown to the human; defaults to "Nofax approval".'),
         message: z.string().min(1).max(2200).describe('Guarded action or decision context shown to the human.'),
-        allowRefine: z.boolean().optional().describe('When true, also let the human return free-text refinement instead of only Allow or Deny.')
+        allowRefine: z.boolean().optional().describe('When true, also let the human return free-text refinement instead of only Allow or Deny.'),
+        priority: z.number().int().min(1).max(5).optional().describe('Phone notification urgency from 1 to 5; defaults to 4. Does not change decision authority.')
       }),
       outputSchema: PENDING_OUTPUT_SCHEMA,
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true }
@@ -141,7 +142,8 @@ export function buildMcpServer({ handlers = createMcpToolHandlers() } = {}) {
             value: z.string().min(1).max(80).describe('Choice value returned as the terminal human decision.'),
             label: z.string().min(1).max(32).describe('Short human-facing label displayed for this choice.')
           })
-        ])).min(1).max(3).describe('One to three explicit choices to present to the human.')
+        ])).min(1).max(3).describe('One to three explicit choices to present to the human.'),
+        priority: z.number().int().min(1).max(5).optional().describe('Phone notification urgency from 1 to 5; defaults to 4. Does not change decision authority.')
       }),
       outputSchema: PENDING_OUTPUT_SCHEMA,
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true }
@@ -156,7 +158,8 @@ export function buildMcpServer({ handlers = createMcpToolHandlers() } = {}) {
       description: 'Ask the human for free-text refinement through the configured Nofax Refine iOS Shortcut. Use this when free-text edits are needed; use nofax_request_approval for Allow/Deny or nofax_request_choice for predefined options. Returns a durable pending requestId; call nofax_wait_for_response and repeat while pending.',
       inputSchema: z.object({
         title: z.string().min(1).max(120).optional().describe('Optional refinement prompt title shown to the human; defaults to "Nofax refinement".'),
-        message: z.string().min(1).max(2200).describe('Context or draft the human should refine with free text.')
+        message: z.string().min(1).max(2200).describe('Context or draft the human should refine with free text.'),
+        priority: z.number().int().min(1).max(5).optional().describe('Phone notification urgency from 1 to 5; defaults to 4. Does not change decision authority.')
       }),
       outputSchema: PENDING_OUTPUT_SCHEMA,
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true }
