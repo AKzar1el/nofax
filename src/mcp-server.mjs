@@ -75,7 +75,7 @@ const NOTIFY_OUTPUT_SCHEMA = z.object({
 
 const GET_REQUEST_OUTPUT_SCHEMA = z.object({
   status: z.literal('ok').describe('The durable request was read successfully.'),
-  request: PUBLIC_REQUEST_SCHEMA.describe('Safe request metadata and terminal state; secret response topics are omitted.')
+  request: PUBLIC_REQUEST_SCHEMA.describe('Request metadata and optional terminal decision/text; metadataOnly omits decision and text. Secret response topics are omitted.')
 });
 
 const LIST_PENDING_OUTPUT_SCHEMA = z.object({
@@ -190,9 +190,10 @@ export function buildMcpServer({ handlers = createMcpToolHandlers() } = {}) {
     'nofax_get_request',
     {
       title: 'Get Nofax request',
-      description: 'Inspect safe metadata and terminal state for one known durable requestId without waiting. Use nofax_wait_for_response when the caller must wait for a human decision, nofax_list_pending for unresolved IDs, or nofax_list_request_history to recover recent IDs after interruption. Secret response topics are never returned.',
+      description: 'Inspect metadata and terminal state for one known durable requestId without waiting. Use metadataOnly true to omit decisions and refinement text. A resolved status alone is never approval. Use nofax_wait_for_response when the caller must wait for a human decision, nofax_list_pending for unresolved IDs, or nofax_list_request_history to recover recent IDs after interruption. Secret response topics are never returned.',
       inputSchema: z.object({
-        requestId: z.string().min(24).max(84).describe('Durable Nofax request handle to inspect without exposing its secret response topic.')
+        requestId: z.string().min(24).max(84).describe('Durable Nofax request handle to inspect without exposing its secret response topic.'),
+        metadataOnly: z.boolean().optional().describe('When true, return only the request ID, kind, status and timestamps, never the decision or refinement text. Defaults to false for compatibility.')
       }),
       outputSchema: GET_REQUEST_OUTPUT_SCHEMA,
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false }

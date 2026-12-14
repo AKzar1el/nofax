@@ -6,6 +6,8 @@ All notable changes to Nofax will be documented here.
 
 ### Added
 
+- Local MCP `nofax_get_request` accepts `metadataOnly: true` for a known-ID status check matching CLI `request-status`, without exposing decisions or refinement text. Existing callers retain the default terminal-result projection.
+
 - Local CLI and MCP request history accept optional UTC creation-time bounds to recover older durable request IDs without exposing decisions, contacting ntfy, or changing request state.
 
 - `nofax test --hooks` checks the bundled Claude Code, Codex and Gemini CLI hook adapters using synthetic input and mock transport decisions, including fail-closed behavior and Gemini advisory notifications, without native registration, saved configuration or live delivery.
