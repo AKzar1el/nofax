@@ -76,6 +76,21 @@ command itself never changes your configuration.
 
 ### 3. Test
 
+To qualify the installed local MCP server and all bundled hook adapters in one
+offline setup check, run:
+
+```bash
+nofax test --offline
+```
+
+The JSON contains separate `mcp` and `hooks` reports, even if one check fails.
+Exit code `0` requires both to be verified; otherwise it returns `1`. This
+works before initialization, does not read or change your saved configuration
+or requests, and does not send notifications or register native clients.
+`nativeClient`, `notificationDelivery` and `humanApproval` remain `not_tested`,
+and `authorization` is always `none`. Use the individual checks below to
+diagnose a particular component, and the explicit phone tests for delivery.
+
 For an offline check of the installed local MCP server, run:
 
 ```bash
