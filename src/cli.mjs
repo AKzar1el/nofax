@@ -10,7 +10,7 @@ import { handleGeminiHook } from './adapters/gemini.mjs';
 import { redactDiagnosticSecrets } from './protocol.mjs';
 import { isExactDecimalNumber, parseUniqueEnvelope } from './json-envelope.mjs';
 
-const HELP = `nofax - remote approvals and notifications for coding agents\n\nUsage:\n  nofax --version\n  nofax init [--server URL] [--topic TOPIC] [--timeout SECONDS] [--force]\n  nofax doctor\n  nofax test [--round-trip]\n  nofax test --refinement-round-trip\n  nofax test --durable-round-trip\n  nofax test --mcp\n  nofax test --hooks\n  nofax pending [--limit N]\n  nofax request-status REQUEST_ID\n  nofax request-history [--limit N] [--kind approval|choice|refinement] [--status pending|resolved] [--since UTC] [--before UTC]\n  nofax request-start approval [--title TITLE] [--priority 1-5] [--allow-refine] (MESSAGE... | --stdin)\n  nofax request-start refinement [--title TITLE] [--priority 1-5] (MESSAGE... | --stdin)\n  nofax request-start choice [--title TITLE] [--priority 1-5] (--option VALUE | --labeled-option VALUE LABEL)... (MESSAGE... | --stdin)\n  nofax request-wait REQUEST_ID [--wait-seconds N | --local-only]\n  nofax notify [--title TITLE] [--priority 1-5] (MESSAGE... | --stdin)\n  nofax approve [--title TITLE] [--priority 1-5] [--timeout SECONDS] [--allow-refine] (MESSAGE... | --stdin)\n  nofax choice [--title TITLE] [--priority 1-5] [--timeout SECONDS] (--option VALUE | --labeled-option VALUE LABEL)... (MESSAGE... | --stdin)\n  nofax refine [--title TITLE] [--priority 1-5] [--timeout SECONDS] (MESSAGE... | --stdin)\n  nofax mcp\n  nofax mcp-config <vscode|gemini|claude-code|pi|codex> [--npx-cmd] [--check [--explain]]\n  nofax config [--show-topic]\n  nofax hook-config <claude|codex|gemini> [--nofax-cmd] [--check [--explain]]\n  nofax hook claude\n  nofax hook codex\n  nofax hook gemini\n\nUse --stdin to read a UTF-8 message until EOF instead of positional text.\nBlocking approve, choice and refine accept a one-off response timeout (5-3600 seconds).\n\nEnvironment:\n  NOFAX_HOME   Override ~/.nofax\n`;
+const HELP = `nofax - remote approvals and notifications for coding agents\n\nUsage:\n  nofax --version\n  nofax init [--server URL] [--topic TOPIC] [--timeout SECONDS] [--force]\n  nofax doctor\n  nofax test [--round-trip]\n  nofax test --refinement-round-trip\n  nofax test --durable-round-trip\n  nofax test --mcp\n  nofax test --hooks\n  nofax test --offline\n  nofax pending [--limit N]\n  nofax request-status REQUEST_ID\n  nofax request-history [--limit N] [--kind approval|choice|refinement] [--status pending|resolved] [--since UTC] [--before UTC]\n  nofax request-start approval [--title TITLE] [--priority 1-5] [--allow-refine] (MESSAGE... | --stdin)\n  nofax request-start refinement [--title TITLE] [--priority 1-5] (MESSAGE... | --stdin)\n  nofax request-start choice [--title TITLE] [--priority 1-5] (--option VALUE | --labeled-option VALUE LABEL)... (MESSAGE... | --stdin)\n  nofax request-wait REQUEST_ID [--wait-seconds N | --local-only]\n  nofax notify [--title TITLE] [--priority 1-5] (MESSAGE... | --stdin)\n  nofax approve [--title TITLE] [--priority 1-5] [--timeout SECONDS] [--allow-refine] (MESSAGE... | --stdin)\n  nofax choice [--title TITLE] [--priority 1-5] [--timeout SECONDS] (--option VALUE | --labeled-option VALUE LABEL)... (MESSAGE... | --stdin)\n  nofax refine [--title TITLE] [--priority 1-5] [--timeout SECONDS] (MESSAGE... | --stdin)\n  nofax mcp\n  nofax mcp-config <vscode|gemini|claude-code|pi|codex> [--npx-cmd] [--check [--explain]]\n  nofax config [--show-topic]\n  nofax hook-config <claude|codex|gemini> [--nofax-cmd] [--check [--explain]]\n  nofax hook claude\n  nofax hook codex\n  nofax hook gemini\n\nUse --stdin to read a UTF-8 message until EOF instead of positional text.\nBlocking approve, choice and refine accept a one-off response timeout (5-3600 seconds).\n\nEnvironment:\n  NOFAX_HOME   Override ~/.nofax\n`;
 
 const PACKAGE_JSON_URL = new URL('../package.json', import.meta.url);
 const MAX_HOOK_STDIN_BYTES = 1024 * 1024;
@@ -130,6 +130,12 @@ function parseArgs(args, allowedFlags = []) {
       if (!allowedFlags.includes(value)) throw new Error('NOFAX_UNKNOWN_FLAG:--hooks');
       if (flags.hooks) throw new Error('NOFAX_DUPLICATE_FLAG:--hooks');
       flags.hooks = true;
+      continue;
+    }
+    if (value === '--offline') {
+      if (!allowedFlags.includes(value)) throw new Error('NOFAX_UNKNOWN_FLAG:--offline');
+      if (flags.offline) throw new Error('NOFAX_DUPLICATE_FLAG:--offline');
+      flags.offline = true;
       continue;
     }
     if (value === '--stdin') {
@@ -788,21 +794,31 @@ export async function runCli(args, overrides = {}) {
     }
 
     if (command === 'test') {
-      const { flags, positionals } = parseArgs(args.slice(1), ['--round-trip', '--refinement-round-trip', '--durable-round-trip', '--mcp', '--hooks']);
+      const { flags, positionals } = parseArgs(args.slice(1), ['--round-trip', '--refinement-round-trip', '--durable-round-trip', '--mcp', '--hooks', '--offline']);
       rejectUnexpectedArgs(positionals);
-      if ([flags.roundTrip, flags.refinementRoundTrip, flags.durableRoundTrip, flags.mcp, flags.hooks].filter(Boolean).length > 1) {
+      if ([flags.roundTrip, flags.refinementRoundTrip, flags.durableRoundTrip, flags.mcp, flags.hooks, flags.offline].filter(Boolean).length > 1) {
         throw new Error('NOFAX_TEST_MODE_CONFLICT');
       }
-      if (flags.hooks) {
-        const { testHookAdapters } = await import('./hook-self-test.mjs');
-        const report = await testHookAdapters(runCli);
-        writeJson(deps.stdout, report);
-        return report.hookAdapters === 'verified' ? 0 : 1;
+      let hooks;
+      if (flags.hooks || flags.offline) {
+        try {
+          const testHookAdapters = overrides.testHookAdaptersImpl ?? (await import('./hook-self-test.mjs')).testHookAdapters;
+          hooks = await testHookAdapters(runCli);
+        } catch {
+          hooks = {
+            hookAdapters: 'failed', adapters: {}, nativeClient: 'not_tested',
+            notificationDelivery: 'not_tested', humanApproval: 'not_tested', authorization: 'none'
+          };
+        }
+        if (flags.hooks) {
+          writeJson(deps.stdout, hooks);
+          return hooks.hookAdapters === 'verified' ? 0 : 1;
+        }
       }
-      if (flags.mcp) {
+      if (flags.mcp || flags.offline) {
         let report;
         try {
-          const { testMcpStdio } = await import('./mcp-self-test.mjs');
+          const testMcpStdio = overrides.testMcpStdioImpl ?? (await import('./mcp-self-test.mjs')).testMcpStdio;
           report = await testMcpStdio(await readPackageVersion());
         } catch {
           report = {
@@ -810,6 +826,15 @@ export async function runCli(args, overrides = {}) {
             readOnlyCheck: 'not_tested', recoveryCheck: 'not_tested', nativeClient: 'not_tested',
             notificationDelivery: 'not_tested', humanApproval: 'not_tested', authorization: 'none'
           };
+        }
+        if (flags.offline) {
+          const verified = report.mcpStdio === 'verified' && hooks.hookAdapters === 'verified';
+          writeJson(deps.stdout, {
+            offline: verified ? 'verified' : 'failed', mcp: report, hooks,
+            nativeClient: 'not_tested', notificationDelivery: 'not_tested',
+            humanApproval: 'not_tested', authorization: 'none'
+          });
+          return verified ? 0 : 1;
         }
         writeJson(deps.stdout, report);
         return report.mcpStdio === 'verified' ? 0 : 1;

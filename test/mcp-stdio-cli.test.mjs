@@ -10,6 +10,7 @@ import { createInterface } from 'node:readline';
 import { MCP_TOOL_NAMES } from '../src/mcp-server.mjs';
 import { testMcpStdio } from '../src/mcp-self-test.mjs';
 import { savePendingRequest, resolveRequest } from '../src/requests.mjs';
+import { runCli } from '../src/cli.mjs';
 
 test('installed CLI can check MCP stdio without configuration, delivery or human authority', { timeout: 20000 }, async (t) => {
   const cli = fileURLToPath(new URL('../bin/nofax.mjs', import.meta.url));
@@ -32,6 +33,28 @@ test('installed CLI can check MCP stdio without configuration, delivery or human
     notificationDelivery: 'not_tested', humanApproval: 'not_tested', authorization: 'none'
   });
   assert.equal(result.stderr, '');
+  const offline = run('--offline');
+  assert.ifError(offline.error);
+  assert.equal(offline.status, 0, offline.stderr);
+  const qualification = JSON.parse(offline.stdout);
+  assert.equal(offline.stderr, '');
+  assert.equal(qualification.offline, 'verified');
+  assert.deepEqual(qualification.mcp, JSON.parse(result.stdout));
+  const hooks = run('--hooks');
+  assert.ifError(hooks.error);
+  assert.equal(hooks.status, 0, hooks.stderr);
+  assert.deepEqual(qualification.hooks, JSON.parse(hooks.stdout));
+  assert.equal(qualification.nativeClient, 'not_tested');
+  assert.equal(qualification.notificationDelivery, 'not_tested');
+  assert.equal(qualification.humanApproval, 'not_tested');
+  assert.equal(qualification.authorization, 'none');
+  for (const mode of ['--round-trip', '--refinement-round-trip', '--durable-round-trip', '--mcp', '--hooks', '--offline']) {
+    const invalid = run('--offline', mode);
+    assert.ifError(invalid.error);
+    assert.equal(invalid.status, 1);
+    assert.equal(invalid.stdout, '');
+    assert.match(invalid.stderr, /NOFAX_(TEST_MODE_CONFLICT|DUPLICATE_FLAG)/);
+  }
   for (const flags of [['--mcp', '--round-trip'], ['--mcp', '--mcp']]) {
     const invalid = run(...flags);
     assert.ifError(invalid.error);
@@ -51,6 +74,38 @@ test('MCP self-test fails closed on a server identity mismatch', { timeout: 1500
     readOnlyCheck: 'not_tested', recoveryCheck: 'not_tested', nativeClient: 'not_tested',
     notificationDelivery: 'not_tested', humanApproval: 'not_tested', authorization: 'none'
   });
+});
+
+test('combined offline qualification reports both stages after either stage fails', async () => {
+  for (const failedStage of ['hooks', 'mcp']) {
+    const calls = [];
+    let stdout = '';
+    let stderr = '';
+    const noEffect = async () => assert.fail('offline qualification attempted a live operation');
+    const stage = (name, field) => async () => {
+      calls.push(name);
+      if (name === failedStage) throw new Error('synthetic private failure');
+      return { [field]: 'verified' };
+    };
+    const code = await runCli(['test', '--offline'], {
+      stdout: { write: value => { stdout += value; } },
+      stderr: { write: value => { stderr += value; } },
+      loadConfigImpl: noEffect, sendNotificationImpl: noEffect,
+      requestApprovalImpl: noEffect, requestChoiceImpl: noEffect,
+      requestRefinementImpl: noEffect, requestStartImpl: noEffect,
+      testHookAdaptersImpl: stage('hooks', 'hookAdapters'),
+      testMcpStdioImpl: stage('mcp', 'mcpStdio')
+    });
+    assert.equal(code, 1);
+    assert.deepEqual(calls, ['hooks', 'mcp']);
+    const result = JSON.parse(stdout);
+    assert.equal(result.offline, 'failed');
+    assert.equal(result.hooks.hookAdapters, failedStage === 'hooks' ? 'failed' : 'verified');
+    assert.equal(result.mcp.mcpStdio, failedStage === 'mcp' ? 'failed' : 'verified');
+    assert.equal(result.authorization, 'none');
+    assert.equal(result.humanApproval, 'not_tested');
+    assert.doesNotMatch(stdout + stderr, /synthetic private failure/);
+  }
 });
 
 test('packaged CLI entrypoint negotiates MCP over stdio and recovers request IDs without authority', { timeout: 20000 }, async (t) => {

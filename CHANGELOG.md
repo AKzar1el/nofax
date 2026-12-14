@@ -6,6 +6,8 @@ All notable changes to Nofax will be documented here.
 
 ### Added
 
+- `nofax test --offline` qualifies the installed local MCP server and bundled hook adapters in one command, with independent stage reports and no native registration, saved configuration changes, phone delivery, or human authorization.
+
 - `nofax test --mcp` now reports a separate offline `recoveryCheck` for metadata-only history and inspection, pending approval recovery, and terminal-only choice recovery using disposable records. It verifies that the fixture state is unchanged and never grants authority.
 
 - Local MCP `nofax_get_request` accepts `metadataOnly: true` for a known-ID status check matching CLI `request-status`, without exposing decisions or refinement text. Existing callers retain the default terminal-result projection.
