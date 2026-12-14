@@ -92,6 +92,17 @@ notification delivery and human approval are explicitly `not_tested`, and
 `authorization` is always `none`. Use the client-specific registration checks
 below to inspect your native settings and the phone tests separately for delivery.
 
+For a separate offline check of the bundled Claude Code, Codex and Gemini CLI
+hook adapters, run `nofax test --hooks`. It exercises the CLI hook dispatcher
+with synthetic input and mocked transport decisions: Allow, Deny, timeout,
+malformed response/input, transport failure, and Gemini's advisory notification
+path. It needs no initialization, reads no saved configuration, sends no phone
+notification, and does not register or launch a native client. The JSON reports
+each adapter and case separately; exit code `0` requires all cases to pass.
+Exit code `1` means a case failed. Native client, notification delivery and
+human approval remain `not_tested`, and `authorization` is always `none`.
+Use the native settings checks and explicit phone diagnostics separately.
+
 ```bash
 nofax test
 ```
