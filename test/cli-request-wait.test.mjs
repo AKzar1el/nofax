@@ -81,6 +81,11 @@ for (const [kind, allowed, response, exit] of [
     });
     const localOnly = await invoke(home, 'request-wait', requestId, '--local-only');
     assert.deepEqual(localOnly, output);
+    assert.deepEqual(await invoke(home, 'request-wait', requestId, '--local-only', '--expect-kind', kind), output);
+    const mismatch = await invoke(home, 'request-wait', requestId, '--local-only', '--expect-kind', kind === 'approval' ? 'choice' : 'approval');
+    assert.equal(mismatch.code, 1);
+    assert.equal(mismatch.stdout, '');
+    assert.match(mismatch.stderr, /NOFAX_REQUEST_KIND_MISMATCH/);
   });
 }
 
@@ -204,4 +209,44 @@ test('request-wait --local-only rejects conflicting flags and unknown requests',
   assert.equal(missing.code, 1);
   assert.equal(missing.stdout, '');
   assert.match(missing.stderr, /NOFAX_REQUEST_NOT_FOUND/);
+});
+
+test('request-wait kind guard rejects before polling and survives pending retries', async (t) => {
+  const home = await fixture(t, 'choice', ['allow']);
+  const before = await loadRequest({ home, requestId });
+  let polls = 0;
+  let elapsed = 0;
+  const unexpected = async () => assert.fail('Unexpected configuration, publication or write');
+  const handler = createMcpToolHandlers({
+    home,
+    loadConfigImpl: unexpected,
+    createRemoteRequestImpl: unexpected,
+    resolveRequestWithClaimImpl: unexpected,
+    sendResponseConfirmationImpl: unexpected,
+    pollRemoteResponseImpl: async () => { polls++; return null; },
+    elapsedNowImpl: () => elapsed,
+    sleepImpl: async ms => { elapsed += ms; }
+  });
+  for (const flags of [['--wait-seconds', '1'], ['--local-only']]) {
+    const mismatch = await runWithHandler(home, handler, [requestId, '--expect-kind', 'approval', ...flags]);
+    assert.equal(mismatch.code, 1);
+    assert.equal(mismatch.stdout, '');
+    assert.match(mismatch.stderr, /NOFAX_REQUEST_KIND_MISMATCH/);
+  }
+  assert.equal(polls, 0);
+  for (const flags of [['--expect-kind', 'invalid'], ['--expect-kind', 'choice', '--expect-kind', 'choice'], ['--expect-kind']]) {
+    const invalid = await runWithHandler(home, { waitForResponse: unexpected }, [requestId, ...flags]);
+    assert.equal(invalid.code, 1);
+    assert.equal(invalid.stdout, '');
+    assert.match(invalid.stderr, /NOFAX_REQUEST_KIND_INVALID|NOFAX_DUPLICATE_FLAG:--expect-kind|NOFAX_FLAG_VALUE:--expect-kind/);
+  }
+  const local = await runWithHandler(home, handler, [requestId, '--expect-kind', 'choice', '--local-only']);
+  assert.equal(local.code, 3);
+  assert.match(JSON.parse(local.stdout).instruction, /--expect-kind choice --local-only/);
+  assert.equal(polls, 0);
+  const pending = await runWithHandler(home, handler, [requestId, '--expect-kind', 'choice', '--wait-seconds', '1']);
+  assert.equal(pending.code, 3);
+  assert.match(JSON.parse(pending.stdout).instruction, /--expect-kind choice --wait-seconds 1/);
+  assert.equal(polls, 1);
+  assert.deepEqual(await loadRequest({ home, requestId }), before);
 });

@@ -268,14 +268,27 @@ export function createMcpToolHandlers(overrides = {}) {
       });
     },
 
-    async waitForResponse({ requestId, waitSeconds }, { includeKind = false, localOnly = false } = {}) {
+    async waitForResponse({ requestId, waitSeconds, expectedKind }, { includeKind = false, localOnly = false } = {}) {
       const seconds = validateWaitSeconds(waitSeconds);
+      if (expectedKind !== undefined && !['approval', 'choice', 'refinement'].includes(expectedKind)) {
+        throw new Error('NOFAX_REQUEST_KIND_INVALID');
+      }
+      const verifyKind = (request) => {
+        if (expectedKind !== undefined && request.kind !== expectedKind) throw new Error('NOFAX_REQUEST_KIND_MISMATCH');
+        return request;
+      };
+      const load = async () => verifyKind(await deps.loadRequestImpl({ home: deps.home, env: deps.env, requestId }));
       // The local CLI and MCP server request the originating kind to distinguish
       // approval from an ordinary choice named "allow". Keep the direct handler
       // default compatible for programmatic consumers.
-      const withKind = (result, request) => includeKind ? { ...result, kind: request.kind } : result;
+      const withKind = (result, request) => {
+        if (expectedKind !== undefined && result.status === 'pending') {
+          result = { ...result, instruction: `${result.instruction} Keep expectedKind "${expectedKind}" on subsequent waits.` };
+        }
+        return includeKind ? { ...result, kind: request.kind } : result;
+      };
       const terminal = (request) => withKind(terminalResult(request), request);
-      let request = await deps.loadRequestImpl({ home: deps.home, env: deps.env, requestId });
+      let request = await load();
       if (request.status === 'resolved') return terminal(request);
       // Local inspection never loads transport configuration or polls ntfy.
       if (localOnly) return withKind({
@@ -306,7 +319,7 @@ export function createMcpToolHandlers(overrides = {}) {
         } catch (error) {
           // A concurrent waiter may have persisted the terminal decision while
           // this transport failed. Only the durable decision can supersede it.
-          request = await deps.loadRequestImpl({ home: deps.home, env: deps.env, requestId });
+          request = await load();
           if (request.status === 'resolved') return terminal(request);
           throw error;
         }
@@ -325,7 +338,7 @@ export function createMcpToolHandlers(overrides = {}) {
             response,
             resolvedAt: new Date(resolvedAtMs).toISOString()
           });
-          request = resolution.request;
+          request = verifyKind(resolution.request);
           // A new terminal claim is authoritative even when durable storage
           // trims or bounds the human's raw refinement text.
           const acceptedResponse = resolution.claimed && request.decision === response.decision;
@@ -346,15 +359,15 @@ export function createMcpToolHandlers(overrides = {}) {
           const result = terminal(request);
           return confirmationStatus ? { ...result, confirmationStatus } : result;
         }
-        request = await deps.loadRequestImpl({ home: deps.home, env: deps.env, requestId });
+        request = await load();
         if (request.status === 'resolved') return terminal(request);
         const remaining = deadline - deps.elapsedNowImpl();
         if (remaining <= 0) break;
         await deps.sleepImpl(Math.min(1000, remaining));
-        request = await deps.loadRequestImpl({ home: deps.home, env: deps.env, requestId });
+        request = await load();
         if (request.status === 'resolved') return terminal(request);
       }
-      request = await deps.loadRequestImpl({ home: deps.home, env: deps.env, requestId });
+      request = await load();
       if (request.status === 'resolved') return terminal(request);
       return withKind(pendingResult(request.requestId), request);
     },

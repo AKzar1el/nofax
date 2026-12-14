@@ -6,6 +6,8 @@ All notable changes to Nofax will be documented here.
 
 ### Added
 
+- Local CLI `request-wait --expect-kind` and MCP `nofax_wait_for_response` with `expectedKind` let recovery callers require the original interaction kind from a creation receipt. Mismatches fail before polling or returning a stored decision; pending retry instructions preserve the guard. Exact request identity and existing authority remain required.
+
 - The combined `nofax test --offline` qualification now independently checks installed CLI durable recovery, including metadata-only inspection and the distinct exit codes for pending, ordinary choices, and synthetic Allow/Deny responses. It uses disposable records and grants no authority.
 
 - Local MCP creation receipts include the durable interaction kind, matching CLI `request-start` and local MCP wait results, including when phone delivery is uncertain. Pending receipts still grant no authority.
