@@ -6,6 +6,8 @@ All notable changes to Nofax will be documented here.
 
 ### Added
 
+- Local CLI and MCP request history accept optional UTC creation-time bounds to recover older durable request IDs without exposing decisions, contacting ntfy, or changing request state.
+
 - `nofax test --hooks` checks the bundled Claude Code, Codex and Gemini CLI hook adapters using synthetic input and mock transport decisions, including fail-closed behavior and Gemini advisory notifications, without native registration, saved configuration or live delivery.
 
 - Local CLI and MCP interactive requests accept optional notification priority (1-5), retaining the default of 4 and existing human-response gates, native hooks, and low-priority confirmation receipts.

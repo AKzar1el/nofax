@@ -189,8 +189,12 @@ same metadata-only fields as `request-status`. The default limit is 20 and the
 accepted range is 1–100. It never contacts ntfy or changes request state.
 To find an older matching request without retrieving unrelated entries, use
 `nofax request-history --kind approval --status resolved --limit 5`.
-Both filters are optional; kinds are `approval`, `choice` and `refinement`,
-and states are `pending` and `resolved`. The limit applies after filtering.
+All filters are optional; kinds are `approval`, `choice` and `refinement`,
+and states are `pending` and `resolved`. To recover a request from a known
+time window, use `--since 2026-09-09T18:00:00Z --before 2026-09-09T20:00:00Z`.
+These bounds use creation time, not decision time, and accept UTC timestamps
+with seconds and optional three-digit milliseconds. The lower bound is
+inclusive, the upper bound exclusive, and the limit applies after filtering.
 Resolved does not mean approved, and an empty history is not proof that no
 notification was sent: blocking `approve`, `choice` and `refine` commands do
 not create durable request records.
@@ -585,8 +589,9 @@ wait and the remote Worker are unchanged.
 After an interruption, `nofax_list_pending` recovers unresolved request IDs.
 If the request may already have resolved, use `nofax_list_request_history`
 with optional `kind` (approval, choice, refinement), `status` (pending,
-resolved) and `limit` (1-100, default 20). The limit applies to matching
-requests. It reads the same local metadata
+resolved), `since` (inclusive UTC creation time), `before` (exclusive UTC
+creation time) and `limit` (1-100, default 20). The time format and filtering
+semantics match the CLI. The limit applies to matching requests. It reads the same local metadata
 as the CLI's `request-history`, newest first, without contacting ntfy or
 returning decisions, refinement text, or subscription topics. Match the ID
 to the original request before using `nofax_wait_for_response` to obtain
