@@ -20,7 +20,7 @@ export const MCP_TOOL_NAMES = Object.freeze([
 const SERVER_INSTRUCTIONS = [
   'Nofax is a human-attention and approval bridge.',
   'One-way nofax_notify calls do not require waiting.',
-  'Every nofax_request_* call returns a durable pending requestId.',
+  'Every nofax_request_* call returns a durable pending requestId and its interaction kind.',
   'If a pending result reports deliveryStatus uncertain, the phone notification may already have arrived. Do not resend the request automatically; recover using that exact requestId.',
   'For any pending request, you MUST call nofax_wait_for_response with that requestId and repeat whenever it returns pending.',
   'Use localOnly true only to inspect a recorded response without contacting ntfy; if pending, omit localOnly to collect the human response. Do not combine localOnly true with waitSeconds.',
@@ -40,9 +40,10 @@ function result(value) {
 
 const OUTPUT_REQUEST_ID = z.string().min(24).max(84).describe('Durable Nofax request handle.');
 
-const PENDING_OUTPUT_SCHEMA = z.object({
+const pendingOutputSchema = (kind) => z.object({
   status: z.literal('pending').describe('The request is unresolved and must not be treated as approval.'),
   requestId: OUTPUT_REQUEST_ID,
+  kind: z.literal(kind).describe('Original durable interaction mode; match this and the requestId when recovering the response.'),
   mustWait: z.literal(true).describe('Signals that the caller must keep waiting for a terminal human response.'),
   deliveryStatus: z.literal('uncertain').optional().describe('Present if notification delivery could not be confirmed after the request was durably saved. Recover using this requestId; do not resend automatically.'),
   instruction: z.string().min(1).describe('Fail-closed next-step instruction for the caller.')
@@ -122,7 +123,7 @@ export function buildMcpServer({ handlers = createMcpToolHandlers() } = {}) {
         allowRefine: z.boolean().optional().describe('When true, also let the human return free-text refinement instead of only Allow or Deny.'),
         priority: z.number().int().min(1).max(5).optional().describe('Phone notification urgency from 1 to 5; defaults to 4. Does not change decision authority.')
       }),
-      outputSchema: PENDING_OUTPUT_SCHEMA,
+      outputSchema: pendingOutputSchema('approval'),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true }
     },
     async (args) => result(await handlers.requestApproval(args))
@@ -145,7 +146,7 @@ export function buildMcpServer({ handlers = createMcpToolHandlers() } = {}) {
         ])).min(1).max(3).describe('One to three explicit choices to present to the human.'),
         priority: z.number().int().min(1).max(5).optional().describe('Phone notification urgency from 1 to 5; defaults to 4. Does not change decision authority.')
       }),
-      outputSchema: PENDING_OUTPUT_SCHEMA,
+      outputSchema: pendingOutputSchema('choice'),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true }
     },
     async (args) => result(await handlers.requestChoice(args))
@@ -161,7 +162,7 @@ export function buildMcpServer({ handlers = createMcpToolHandlers() } = {}) {
         message: z.string().min(1).max(2200).describe('Context or draft the human should refine with free text.'),
         priority: z.number().int().min(1).max(5).optional().describe('Phone notification urgency from 1 to 5; defaults to 4. Does not change decision authority.')
       }),
-      outputSchema: PENDING_OUTPUT_SCHEMA,
+      outputSchema: pendingOutputSchema('refinement'),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true }
     },
     async (args) => result(await handlers.requestRefinement(args))

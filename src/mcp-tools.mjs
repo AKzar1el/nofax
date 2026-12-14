@@ -178,7 +178,7 @@ export function createMcpToolHandlers(overrides = {}) {
       createdAt: new Date(deps.nowImpl()).toISOString()
     };
     await deps.savePendingRequestImpl({ home: deps.home, env: deps.env, request });
-    return pendingResult(remote.requestId);
+    return { ...pendingResult(remote.requestId), kind };
   }
 
   async function createDurableRemote(kind, input) {
