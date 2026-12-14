@@ -76,16 +76,20 @@ command itself never changes your configuration.
 
 ### 3. Test
 
-To qualify the installed local MCP server and all bundled hook adapters in one
-offline setup check, run:
+To qualify the installed local MCP server, CLI recovery and all bundled hook
+adapters in one offline setup check, run:
 
 ```bash
 nofax test --offline
 ```
 
-The JSON contains separate `mcp` and `hooks` reports, even if one check fails.
-Exit code `0` requires both to be verified; otherwise it returns `1`. This
-works before initialization, does not read or change your saved configuration
+The JSON contains separate `mcp`, `hooks` and `cli` reports, even if one check fails.
+The CLI stage exercises the installed `request-history`, `request-status` and
+`request-wait --local-only` commands on disposable records. It verifies metadata
+redaction and exit codes for pending, choice named `allow`, and explicit
+synthetic approval and denial. Exit code `0` requires all three stages to be
+verified; otherwise it returns `1`. These synthetic decisions authorize nothing.
+This works before initialization, does not read or change your saved configuration
 or requests, and does not send notifications or register native clients.
 `nativeClient`, `notificationDelivery` and `humanApproval` remain `not_tested`,
 and `authorization` is always `none`. Use the individual checks below to

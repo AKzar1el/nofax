@@ -75,7 +75,7 @@ try {
   const result = run('installed CLI and MCP stdio fixtures', ['--test', ...fixtures.map(name => join(fixtureDirectory, name))],
     { cwd: consumer, env, timeout: 60_000 });
   console.log(result.split(/\r?\n/).filter(line => /^# (tests|pass|fail) /.test(line)).join('\n'));
-  console.log('Installed npm tarball verified: CLI version, registration previews/checks, MCP handshake, read-only request history, and synthetic hook adapter decisions. No notification delivery or human approval tested.');
+  console.log('Installed npm tarball verified: CLI version, registration previews/checks, MCP handshake and recovery, CLI recovery exit codes, and synthetic hook adapter decisions. No notification delivery or human approval tested.');
 } finally {
   // Only remove this invocation's fresh, physically verified temporary directory.
   assert.equal(realpathSync(workspace), workspace);

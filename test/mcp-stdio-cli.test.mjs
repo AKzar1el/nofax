@@ -12,7 +12,7 @@ import { testMcpStdio } from '../src/mcp-self-test.mjs';
 import { savePendingRequest, resolveRequest } from '../src/requests.mjs';
 import { runCli } from '../src/cli.mjs';
 
-test('installed CLI can check MCP stdio without configuration, delivery or human authority', { timeout: 20000 }, async (t) => {
+test('installed CLI can qualify MCP, hooks and CLI recovery without configuration, delivery or human authority', { timeout: 45000 }, async (t) => {
   const cli = fileURLToPath(new URL('../bin/nofax.mjs', import.meta.url));
   const home = await mkdtemp(join(tmpdir(), 'nofax-self-test-caller-'));
   t.after(() => rm(home, { recursive: true, force: true }));
@@ -21,7 +21,7 @@ test('installed CLI can check MCP stdio without configuration, delivery or human
   const original = '{"private":"SYNTHETIC_CONFIG_MARKER", broken';
   await writeFile(join(home, 'config.json'), original);
   const run = (...args) => spawnSync(process.execPath, [cli, 'test', ...args], {
-    encoding: 'utf8', windowsHide: true, timeout: 15000,
+    encoding: 'utf8', windowsHide: true, timeout: 30000,
     env: { ...process.env, NOFAX_HOME: home, TMPDIR: fixtureTemp, TMP: fixtureTemp, TEMP: fixtureTemp }
   });
   const result = run('--mcp');
@@ -40,6 +40,10 @@ test('installed CLI can check MCP stdio without configuration, delivery or human
   assert.equal(offline.stderr, '');
   assert.equal(qualification.offline, 'verified');
   assert.deepEqual(qualification.mcp, JSON.parse(result.stdout));
+  assert.deepEqual(qualification.cli, {
+    cliRecovery: 'verified', metadataCheck: 'verified', pendingCheck: 'verified',
+    choiceCheck: 'verified', approvalExitCheck: 'verified', authorization: 'none'
+  });
   const hooks = run('--hooks');
   assert.ifError(hooks.error);
   assert.equal(hooks.status, 0, hooks.stderr);
@@ -76,8 +80,8 @@ test('MCP self-test fails closed on a server identity mismatch', { timeout: 1500
   });
 });
 
-test('combined offline qualification reports both stages after either stage fails', async () => {
-  for (const failedStage of ['hooks', 'mcp']) {
+test('combined offline qualification reports every stage after any stage fails', async () => {
+  for (const failedStage of ['hooks', 'mcp', 'cli']) {
     const calls = [];
     let stdout = '';
     let stderr = '';
@@ -94,14 +98,16 @@ test('combined offline qualification reports both stages after either stage fail
       requestApprovalImpl: noEffect, requestChoiceImpl: noEffect,
       requestRefinementImpl: noEffect, requestStartImpl: noEffect,
       testHookAdaptersImpl: stage('hooks', 'hookAdapters'),
-      testMcpStdioImpl: stage('mcp', 'mcpStdio')
+      testMcpStdioImpl: stage('mcp', 'mcpStdio'),
+      testCliRecoveryImpl: stage('cli', 'cliRecovery')
     });
     assert.equal(code, 1);
-    assert.deepEqual(calls, ['hooks', 'mcp']);
+    assert.deepEqual(calls, ['hooks', 'mcp', 'cli']);
     const result = JSON.parse(stdout);
     assert.equal(result.offline, 'failed');
     assert.equal(result.hooks.hookAdapters, failedStage === 'hooks' ? 'failed' : 'verified');
     assert.equal(result.mcp.mcpStdio, failedStage === 'mcp' ? 'failed' : 'verified');
+    assert.equal(result.cli.cliRecovery, failedStage === 'cli' ? 'failed' : 'verified');
     assert.equal(result.authorization, 'none');
     assert.equal(result.humanApproval, 'not_tested');
     assert.doesNotMatch(stdout + stderr, /synthetic private failure/);
