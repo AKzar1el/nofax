@@ -599,6 +599,13 @@ its explicit response. Resolved does not mean approved; never reuse a
 previous decision for a different action. The remote Worker tool set is
 unchanged.
 
+When you already know the request ID but only need its status, call local
+`nofax_get_request` with `{"requestId":"REQUEST_ID","metadataOnly":true}`.
+This matches CLI `request-status`: it returns the ID, kind, status and
+timestamps, without a decision, refinement text, transport call or state
+change. A resolved status is not approval. Omitting `metadataOnly` preserves
+the existing local terminal-result projection. The remote Worker is unchanged.
+
 If the initial phone notification has an uncertain delivery outcome (for example, a network timeout after the request was saved), the local MCP request tool returns `status: "pending"`, `mustWait: true`, `deliveryStatus: "uncertain"`, and the original `requestId`. Use that exact ID with `nofax_wait_for_response`; do not automatically send a duplicate request. Uncertain delivery is not approval. Definitively rejected publications still return errors.
 
 ## Agent integrations

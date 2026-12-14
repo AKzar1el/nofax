@@ -83,7 +83,7 @@ function terminalResult(request) {
   };
 }
 
-function publicRequest(request) {
+function requestMetadata(request) {
   const result = {
     requestId: request.requestId,
     kind: request.kind,
@@ -92,6 +92,13 @@ function publicRequest(request) {
   };
   if (request.status === 'resolved') {
     result.resolvedAt = request.resolvedAt;
+  }
+  return result;
+}
+
+function publicRequest(request) {
+  const result = requestMetadata(request);
+  if (request.status === 'resolved') {
     result.decision = request.decision;
     if (request.text !== undefined) result.text = request.text;
   }
@@ -352,9 +359,10 @@ export function createMcpToolHandlers(overrides = {}) {
       return withKind(pendingResult(request.requestId), request);
     },
 
-    async getRequest({ requestId }) {
+    async getRequest({ requestId, metadataOnly = false }) {
+      if (typeof metadataOnly !== 'boolean') throw new Error('NOFAX_REQUEST_METADATA_MODE_INVALID');
       const request = await deps.loadRequestImpl({ home: deps.home, env: deps.env, requestId });
-      return { status: 'ok', request: publicRequest(request) };
+      return { status: 'ok', request: metadataOnly ? requestMetadata(request) : publicRequest(request) };
     },
 
     async listPending({ limit = 20 } = {}) {

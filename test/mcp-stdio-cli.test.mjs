@@ -151,6 +151,10 @@ test('packaged CLI entrypoint negotiates MCP over stdio and recovers request IDs
     assert.deepEqual(history.inputSchema.properties.status.enum, ['pending', 'resolved']);
     assert.equal(history.inputSchema.properties.since.type, 'string');
     assert.equal(history.inputSchema.properties.before.type, 'string');
+    const getRequest = listing.result.tools.find((tool) => tool.name === 'nofax_get_request');
+    assert.equal(getRequest.inputSchema.properties.metadataOnly?.type, 'boolean');
+    assert.equal(getRequest.inputSchema.required.includes('metadataOnly'), false);
+    assert.equal(getRequest.annotations.readOnlyHint, true);
     const callHistory = async (id, args) => {
       send({ id, method: 'tools/call', params: { name: 'nofax_list_request_history', arguments: args } });
       const response = await receive();
@@ -161,6 +165,26 @@ test('packaged CLI entrypoint negotiates MCP over stdio and recovers request IDs
       { requestId: pendingId, kind: 'approval', status: 'pending', createdAt: pendingTime },
       { requestId: resolvedId, kind: 'refinement', status: 'resolved', createdAt: earlierTime, resolvedAt: resolvedTime }
     ];
+    const inspect = async (id, args) => {
+      send({ id, method: 'tools/call', params: { name: 'nofax_get_request', arguments: args } });
+      const response = await receive();
+      assert.equal(response.id, id);
+      return response;
+    };
+    for (const [id, request] of [[30, expected[0]], [31, expected[1]]]) {
+      const response = await inspect(id, { requestId: request.requestId, metadataOnly: true });
+      assert.deepEqual(response.result.structuredContent, { status: 'ok', request });
+      assert.deepEqual(response.result.content, [{ type: 'text', text: JSON.stringify(response.result.structuredContent) }]);
+    }
+    const legacy = await inspect(32, { requestId: resolvedId });
+    assert.deepEqual(legacy.result.structuredContent, { status: 'ok', request: {
+      ...expected[1], decision: 'refine', text: 'private human text'
+    } });
+    const explicitFull = await inspect(33, { requestId: resolvedId, metadataOnly: false });
+    assert.deepEqual(explicitFull.result.structuredContent, legacy.result.structuredContent);
+    const invalidMode = await inspect(34, { requestId: resolvedId, metadataOnly: 'true' });
+    assert.ok(invalidMode.error || invalidMode.result?.isError, 'invalid metadata-only mode must fail');
+    assert.deepEqual(await snapshot(), before);
     const full = await callHistory(3, {});
     assert.deepEqual(full.result.structuredContent, { status: 'ok', requests: expected });
     assert.deepEqual(full.result.content, [{ type: 'text', text: JSON.stringify(full.result.structuredContent) }]);
