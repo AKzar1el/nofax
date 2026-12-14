@@ -15,18 +15,20 @@ test('installed CLI can check MCP stdio without configuration, delivery or human
   const cli = fileURLToPath(new URL('../bin/nofax.mjs', import.meta.url));
   const home = await mkdtemp(join(tmpdir(), 'nofax-self-test-caller-'));
   t.after(() => rm(home, { recursive: true, force: true }));
+  const fixtureTemp = await mkdtemp(join(tmpdir(), 'nofax-self-test-temp-'));
+  t.after(() => rm(fixtureTemp, { recursive: true, force: true }));
   const original = '{"private":"SYNTHETIC_CONFIG_MARKER", broken';
   await writeFile(join(home, 'config.json'), original);
   const run = (...args) => spawnSync(process.execPath, [cli, 'test', ...args], {
     encoding: 'utf8', windowsHide: true, timeout: 15000,
-    env: { ...process.env, NOFAX_HOME: home }
+    env: { ...process.env, NOFAX_HOME: home, TMPDIR: fixtureTemp, TMP: fixtureTemp, TEMP: fixtureTemp }
   });
   const result = run('--mcp');
   assert.ifError(result.error);
   assert.equal(result.status, 0, result.stderr);
   assert.deepEqual(JSON.parse(result.stdout), {
     mcpStdio: 'verified', handshake: 'verified', toolDiscovery: 'verified',
-    readOnlyCheck: 'verified', nativeClient: 'not_tested',
+    readOnlyCheck: 'verified', recoveryCheck: 'verified', nativeClient: 'not_tested',
     notificationDelivery: 'not_tested', humanApproval: 'not_tested', authorization: 'none'
   });
   assert.equal(result.stderr, '');
@@ -39,13 +41,14 @@ test('installed CLI can check MCP stdio without configuration, delivery or human
   }
   assert.deepEqual(await readdir(home), ['config.json']);
   assert.equal(await readFile(join(home, 'config.json'), 'utf8'), original);
+  assert.deepEqual(await readdir(fixtureTemp), []);
 });
 
 test('MCP self-test fails closed on a server identity mismatch', { timeout: 15000 }, async () => {
   const result = await testMcpStdio('0.0.0-unexpected');
   assert.deepEqual(result, {
     mcpStdio: 'failed', handshake: 'failed', toolDiscovery: 'not_tested',
-    readOnlyCheck: 'not_tested', nativeClient: 'not_tested',
+    readOnlyCheck: 'not_tested', recoveryCheck: 'not_tested', nativeClient: 'not_tested',
     notificationDelivery: 'not_tested', humanApproval: 'not_tested', authorization: 'none'
   });
 });

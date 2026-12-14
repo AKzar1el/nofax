@@ -807,7 +807,7 @@ export async function runCli(args, overrides = {}) {
         } catch {
           report = {
             mcpStdio: 'failed', handshake: 'not_tested', toolDiscovery: 'not_tested',
-            readOnlyCheck: 'not_tested', nativeClient: 'not_tested',
+            readOnlyCheck: 'not_tested', recoveryCheck: 'not_tested', nativeClient: 'not_tested',
             notificationDelivery: 'not_tested', humanApproval: 'not_tested', authorization: 'none'
           };
         }

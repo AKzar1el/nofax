@@ -6,6 +6,8 @@ All notable changes to Nofax will be documented here.
 
 ### Added
 
+- `nofax test --mcp` now reports a separate offline `recoveryCheck` for metadata-only history and inspection, pending approval recovery, and terminal-only choice recovery using disposable records. It verifies that the fixture state is unchanged and never grants authority.
+
 - Local MCP `nofax_get_request` accepts `metadataOnly: true` for a known-ID status check matching CLI `request-status`, without exposing decisions or refinement text. Existing callers retain the default terminal-result projection.
 
 - Local CLI and MCP request history accept optional UTC creation-time bounds to recover older durable request IDs without exposing decisions, contacting ntfy, or changing request state.

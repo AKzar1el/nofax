@@ -84,9 +84,12 @@ nofax test --mcp
 
 This launches the bundled stdio entrypoint, negotiates the MCP protocol, checks
 the advertised local tools, and calls the read-only pending-list tool against
-fresh disposable state. It works before `nofax init` and does not read or alter
-your real request records, contact ntfy, or register a native client. The JSON
-reports each stage separately; exit code `0` requires all three checks to pass.
+fresh synthetic request records. The `recoveryCheck` stage also verifies local
+history, metadata-only inspection, an unresolved approval that must keep waiting,
+and a recorded terminal choice that must not be interpreted as approval. It works
+before `nofax init` and does not read or alter your real request records, contact
+ntfy, or register a native client. The disposable records must remain unchanged.
+The JSON reports each stage separately; exit code `0` requires all checks to pass.
 Exit code `1` means the offline check did not succeed. Native client registration,
 notification delivery and human approval are explicitly `not_tested`, and
 `authorization` is always `none`. Use the client-specific registration checks
