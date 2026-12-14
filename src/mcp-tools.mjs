@@ -362,12 +362,14 @@ export function createMcpToolHandlers(overrides = {}) {
       return { status: 'ok', requests: requests.map(publicRequest) };
     },
 
-    async listRequestHistory({ limit = 20, kind, status } = {}) {
-      validateRequestHistoryFilters({ kind, status });
+    async listRequestHistory({ limit = 20, kind, status, since, before } = {}) {
+      validateRequestHistoryFilters({ kind, status, since, before });
       const requests = await deps.listRequestHistoryImpl({
         home: deps.home, env: deps.env, limit,
         ...(kind === undefined ? {} : { kind }),
-        ...(status === undefined ? {} : { status })
+        ...(status === undefined ? {} : { status }),
+        ...(since === undefined ? {} : { since }),
+        ...(before === undefined ? {} : { before })
       });
       return { status: 'ok', requests };
     }

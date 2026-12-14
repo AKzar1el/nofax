@@ -222,7 +222,9 @@ export function buildMcpServer({ handlers = createMcpToolHandlers() } = {}) {
       inputSchema: z.object({
         limit: z.number().int().min(1).max(100).optional().describe('Maximum matching requests to return, ordered by creation time newest first; defaults to 20.'),
         kind: z.enum(['approval', 'choice', 'refinement']).optional().describe('Filter by the original interaction kind before applying the limit.'),
-        status: z.enum(['pending', 'resolved']).optional().describe('Filter by durable request state before applying the limit. Resolved does not imply approval.')
+        status: z.enum(['pending', 'resolved']).optional().describe('Filter by durable request state before applying the limit. Resolved does not imply approval.'),
+        since: z.string().max(24).optional().describe('Inclusive creation-time lower bound in UTC (YYYY-MM-DDTHH:mm:ss[.sss]Z), before applying the limit.'),
+        before: z.string().max(24).optional().describe('Exclusive creation-time upper bound in UTC (YYYY-MM-DDTHH:mm:ss[.sss]Z), before applying the limit.')
       }),
       outputSchema: LIST_REQUEST_HISTORY_OUTPUT_SCHEMA,
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false }

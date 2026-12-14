@@ -269,14 +269,30 @@ export async function resolveRequest(options) {
   return (await resolveRequestWithClaim(options)).request;
 }
 
-export function validateRequestHistoryFilters({ kind, status } = {}) {
-  if (kind !== undefined && !KINDS.has(kind)) throw new Error('NOFAX_REQUEST_KIND_INVALID');
-  if (status !== undefined && !STATUSES.has(status)) throw new Error('NOFAX_REQUEST_STATUS_INVALID');
+function parseHistoryBound(value) {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/.test(value)) {
+    throw new Error('NOFAX_REQUEST_HISTORY_TIME_INVALID');
+  }
+  const parsed = parseRequestTimestamp(value);
+  const canonical = value.length === 20 ? `${value.slice(0, -1)}.000Z` : value;
+  if (!Number.isFinite(parsed) || new Date(parsed).toISOString() !== canonical) {
+    throw new Error('NOFAX_REQUEST_HISTORY_TIME_INVALID');
+  }
+  return parsed;
 }
 
-async function listRequests({ home, env, limit = 20, includeResolved = false, kind, status } = {}) {
+export function validateRequestHistoryFilters({ kind, status, since, before } = {}) {
+  if (kind !== undefined && !KINDS.has(kind)) throw new Error('NOFAX_REQUEST_KIND_INVALID');
+  if (status !== undefined && !STATUSES.has(status)) throw new Error('NOFAX_REQUEST_STATUS_INVALID');
+  const sinceMs = since === undefined ? -Infinity : parseHistoryBound(since);
+  const beforeMs = before === undefined ? Infinity : parseHistoryBound(before);
+  if (sinceMs >= beforeMs) throw new Error('NOFAX_REQUEST_HISTORY_WINDOW_INVALID');
+  return { sinceMs, beforeMs };
+}
+
+async function listRequests({ home, env, limit = 20, includeResolved = false, kind, status, since, before } = {}) {
   if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new Error('NOFAX_REQUEST_LIMIT_INVALID');
-  validateRequestHistoryFilters({ kind, status });
+  const { sinceMs, beforeMs } = validateRequestHistoryFilters({ kind, status, since, before });
   const root = resolveNofaxHome({ home, env });
   const requestsRoot = join(root, 'requests');
   let directory;
@@ -308,6 +324,8 @@ async function listRequests({ home, env, limit = 20, includeResolved = false, ki
       // Remove a previously observed pending entry if a later terminal claim
       // no longer matches the filter. All records are validated before filtering.
       if (status !== undefined && request.status !== status) continue;
+      const createdMs = Date.parse(request.createdAt);
+      if (createdMs < sinceMs || createdMs >= beforeMs) continue;
       // Scan every file to retain fail-closed validation, but keep only the newest limit records in memory.
       if (results.length === limit && newestFirst(request, results[results.length - 1]) >= 0) continue;
       results.push(request);
@@ -322,7 +340,7 @@ async function listRequests({ home, env, limit = 20, includeResolved = false, ki
 }
 
 export async function listPendingRequests(options = {}) {
-  return listRequests({ ...options, includeResolved: false, kind: undefined, status: undefined });
+  return listRequests({ ...options, includeResolved: false, kind: undefined, status: undefined, since: undefined, before: undefined });
 }
 
 export async function listRequestHistory(options = {}) {

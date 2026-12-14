@@ -149,6 +149,8 @@ test('packaged CLI entrypoint negotiates MCP over stdio and recovers request IDs
     assert.equal(history.annotations.openWorldHint, false);
     assert.deepEqual(history.inputSchema.properties.kind.enum, ['approval', 'choice', 'refinement']);
     assert.deepEqual(history.inputSchema.properties.status.enum, ['pending', 'resolved']);
+    assert.equal(history.inputSchema.properties.since.type, 'string');
+    assert.equal(history.inputSchema.properties.before.type, 'string');
     const callHistory = async (id, args) => {
       send({ id, method: 'tools/call', params: { name: 'nofax_list_request_history', arguments: args } });
       const response = await receive();
@@ -168,6 +170,10 @@ test('packaged CLI entrypoint negotiates MCP over stdio and recovers request IDs
     assert.deepEqual(filtered.result.structuredContent, { status: 'ok', requests: expected.slice(1) });
     const unmatched = await callHistory(8, { kind: 'approval', status: 'resolved' });
     assert.deepEqual(unmatched.result.structuredContent, { status: 'ok', requests: [] });
+    const windowed = await callHistory(21, { since: earlierTime, before: pendingTime, limit: 1 });
+    assert.deepEqual(windowed.result.structuredContent, { status: 'ok', requests: expected.slice(1) });
+    const invalidWindow = await callHistory(22, { since: pendingTime, before: earlierTime });
+    assert.ok(invalidWindow.error || invalidWindow.result?.isError, 'reversed time window must fail');
     const invalidStatus = await callHistory(9, { status: 'approved' });
     assert.ok(invalidStatus.error || invalidStatus.result?.isError, 'invalid status must fail');
     const invalid = await callHistory(5, { limit: 101 });

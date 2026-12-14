@@ -61,9 +61,16 @@ test('request-history discovers recent pending and resolved IDs without exposing
   assert.deepEqual(await listRequestHistory({ home, status: 'resolved', limit: 1 }), [JSON.parse(stdout).requests[1]]);
   assert.deepEqual(await listRequestHistory({ home, kind: 'choice', status: 'resolved' }), []);
   assert.deepEqual(await listRequestHistory({ home, status: 'pending', limit: 1 }), [JSON.parse(stdout).requests[0]]);
+  const window = { since: '2026-09-09T18:00:00Z', before: '2026-09-09T20:00:00.000Z' };
+  assert.deepEqual(await listRequestHistory({ home, ...window, limit: 1 }), [JSON.parse(stdout).requests[1]]);
+  assert.deepEqual(JSON.parse((await invoke(home, 'request-history', '--since', window.since,
+    '--before', window.before, '--status', 'resolved', '--limit', '2')).stdout).requests,
+    JSON.parse(stdout).requests.slice(1));
+  assert.deepEqual(await listRequestHistory({ home, since: window.before }), [JSON.parse(stdout).requests[0]]);
+  assert.deepEqual(await listRequestHistory({ home, before: window.since }), []);
   assert.deepEqual((await listPendingRequests({ home, includeResolved: true })).map(r => r.requestId),
     [requests[2].requestId]);
-  assert.match((await invoke(home, '--help')).stdout, /request-history \[--limit N\] \[--kind approval\|choice\|refinement\] \[--status pending\|resolved\]/);
+  assert.match((await invoke(home, '--help')).stdout, /request-history \[--limit N\] \[--kind approval\|choice\|refinement\] \[--status pending\|resolved\] \[--since UTC\] \[--before UTC\]/);
   assert.deepEqual(await snapshot(), before);
   assert.deepEqual(await readdir(home), ['requests']);
 });
@@ -71,7 +78,7 @@ test('request-history discovers recent pending and resolved IDs without exposing
 test('request-history validates corrupt terminal-only records even outside the output limit', async (t) => {
   const { home, requests } = await fixture(t);
   await writeFile(join(home, 'requests', requests[1].requestId + '.terminal.json'), '{invalid');
-  await assert.rejects(invoke(home, 'request-history', '--kind', 'approval', '--limit', '1'), error => {
+  await assert.rejects(invoke(home, 'request-history', '--kind', 'approval', '--before', '2026-09-09T19:00:00Z', '--limit', '1'), error => {
     assert.equal(error.code, 1);
     assert.equal(error.stdout, '');
     assert.match(error.stderr, /NOFAX_REQUEST_TERMINAL_INVALID_JSON/);
@@ -96,4 +103,18 @@ test('request-history rejects invalid limits before storage and returns empty fo
   }
   await assert.rejects(listRequestHistory({ home, kind: 'notify' }), /NOFAX_REQUEST_KIND_INVALID/);
   await assert.rejects(listRequestHistory({ home, status: 'approved' }), /NOFAX_REQUEST_STATUS_INVALID/);
+  for (const args of [['--since', '2026-02-30T00:00:00Z'], ['--before', '2026-09-09'],
+    ['--since', '2026-09-09T24:00:00Z'], ['--before', '2026-09-09T00:00:00'],
+    ['--since', '2026-09-10T00:00:00Z', '--before', '2026-09-09T00:00:00Z'],
+    ['--since', '2026-09-09T00:00:00Z', '--before', '2026-09-09T00:00:00.000Z'],
+    ['--since', '2026-09-09T00:00:00Z', '--since', '2026-09-09T01:00:00Z']]) {
+    let touched = false;
+    const code = await runCli(['request-history', ...args], {
+      stdout: { write: () => assert.fail('Unexpected output') }, stderr: { write: () => {} },
+      listRequestHistoryImpl: async () => { touched = true; return []; }
+    });
+    assert.equal(code, 1);
+    assert.equal(touched, false);
+  }
+  await assert.rejects(listRequestHistory({ home, since: 'not-a-time' }), /NOFAX_REQUEST_HISTORY_TIME_INVALID/);
 });
