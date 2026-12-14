@@ -7,9 +7,9 @@ import { createMcpToolHandlers } from '../src/mcp-tools.mjs';
 
 const handlers = {
   notify: async () => ({ status: 'sent' }),
-  requestApproval: async () => ({ status: 'pending', requestId: 'req_123456789012345678901234', mustWait: true, instruction: 'Wait for the human.' }),
-  requestChoice: async () => ({ status: 'pending', requestId: 'req_123456789012345678901234', mustWait: true, instruction: 'Wait for the human.' }),
-  requestRefinement: async () => ({ status: 'pending', requestId: 'req_123456789012345678901234', mustWait: true, instruction: 'Wait for the human.' }),
+  requestApproval: async () => ({ status: 'pending', requestId: 'req_123456789012345678901234', kind: 'approval', mustWait: true, instruction: 'Wait for the human.' }),
+  requestChoice: async () => ({ status: 'pending', requestId: 'req_123456789012345678901234', kind: 'choice', mustWait: true, instruction: 'Wait for the human.' }),
+  requestRefinement: async () => ({ status: 'pending', requestId: 'req_123456789012345678901234', kind: 'refinement', mustWait: true, instruction: 'Wait for the human.' }),
   waitForResponse: async () => ({ status: 'resolved', requestId: 'req_123456789012345678901234', kind: 'approval', decision: 'allow', instruction: 'Human approved this request.' }),
   getRequest: async () => ({
     status: 'ok',
@@ -164,6 +164,10 @@ test('every local MCP tool advertises an object-root output contract matching st
 
       const jsonSchema = z.toJSONSchema(tool.outputSchema);
       if (name === 'nofax_wait_for_response') assert.equal(jsonSchema.properties.confirmationStatus?.const, 'failed');
+      if (name.startsWith('nofax_request_')) {
+        assert.equal(jsonSchema.properties.kind?.const, name.slice('nofax_request_'.length));
+        assert.ok(jsonSchema.required.includes('kind'));
+      }
       if (name === 'nofax_list_request_history') {
         const fields = jsonSchema.properties.requests.items.properties;
         assert.deepEqual(Object.keys(fields).sort(), ['createdAt', 'kind', 'requestId', 'resolvedAt', 'status']);
@@ -197,9 +201,9 @@ test('all interactive MCP tools accept an uncertain-delivery pending result', as
     deliveryStatus: 'uncertain', instruction: 'Do not resend. Wait for the human.' };
   const server = buildMcpServer({ handlers: {
     ...handlers,
-    requestApproval: async () => pending,
-    requestChoice: async () => pending,
-    requestRefinement: async () => pending
+    requestApproval: async () => ({ ...pending, kind: 'approval' }),
+    requestChoice: async () => ({ ...pending, kind: 'choice' }),
+    requestRefinement: async () => ({ ...pending, kind: 'refinement' })
   } });
   try {
     for (const [name, args] of [
@@ -209,9 +213,14 @@ test('all interactive MCP tools accept an uncertain-delivery pending result', as
     ]) {
       const tool = server._registeredTools[name];
       const response = await tool.handler(args);
-      assert.deepEqual(response.structuredContent, pending);
+      const kind = name.slice('nofax_request_'.length);
+      assert.deepEqual(response.structuredContent, { ...pending, kind });
       assert.equal(z.toJSONSchema(tool.outputSchema).properties.deliveryStatus.const, 'uncertain');
       await assert.doesNotReject(server.validateToolOutput(tool, response, name));
+      await assert.rejects(server.validateToolOutput(tool, { structuredContent: pending }, name), /Output validation error/);
+      await assert.rejects(server.validateToolOutput(tool, {
+        structuredContent: { ...pending, kind: kind === 'approval' ? 'choice' : 'approval' }
+      }, name), /Output validation error/);
     }
   } finally {
     await server.close();

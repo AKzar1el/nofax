@@ -82,6 +82,39 @@ test('approval returns a durable pending handle and mandatory repeated-wait inst
   assert.deepEqual(stored.allowed, ['allow', 'refine', 'deny']);
 });
 
+test('all creation receipts identify their stored interaction kind, even with uncertain delivery', async (t) => {
+  for (const [kind, method, extra] of [
+    ['approval', 'requestApproval', { allowRefine: true }],
+    ['choice', 'requestChoice', { options: ['allow', 'skip'] }],
+    ['refinement', 'requestRefinement', {}]
+  ]) {
+    for (const uncertain of [false, true]) {
+      const home = await makeHome(t);
+      const handlers = createMcpToolHandlers({
+        home,
+        loadConfigImpl: async () => config,
+        createRemoteRequestImpl: (input) => createRemoteRequest({
+          ...input,
+          fetchImpl: async () => new Response('{}', { status: uncertain ? 503 : 200 })
+        })
+      });
+      const receipt = await handlers[method]({ message: 'Synthetic review', ...extra });
+      const stored = await loadRequest({ home, requestId: receipt.requestId });
+      assert.equal(receipt.kind, kind);
+      assert.equal(stored.kind, receipt.kind);
+      assert.equal(receipt.status, 'pending');
+      assert.equal(receipt.mustWait, true);
+      assert.equal(receipt.deliveryStatus, uncertain ? 'uncertain' : undefined);
+      assert.equal('decision' in receipt, false);
+      assert.equal('responseTopic' in receipt, false);
+      const recovered = await handlers.waitForResponse({ requestId: receipt.requestId }, { includeKind: true, localOnly: true });
+      assert.equal(recovered.kind, receipt.kind);
+      assert.equal(recovered.requestId, receipt.requestId);
+      assert.equal(recovered.mustWait, true);
+    }
+  }
+});
+
 test('approval persists its durable request before remote publication continues', async (t) => {
   const home = await makeHome(t);
   let storedBeforePublish;
