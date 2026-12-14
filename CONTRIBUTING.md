@@ -25,8 +25,9 @@ npm run test:package
 ```
 
 The package smoke check creates the actual npm tarball, installs it in a fresh
-temporary consumer directory, and runs CLI registration and MCP stdio fixtures
-against the installed files. npm may read public registry metadata on a cold
+temporary consumer directory, verifies the installed npm launcher (including
+the Windows `.cmd` shim) with `--version` and `test --offline`, and runs CLI
+registration and MCP stdio fixtures against the installed files. npm may read public registry metadata on a cold
 cache; the Nofax fixtures use disposable local state and do not send
 notifications or register native clients. Passing this check does not qualify
 live delivery, human approval, or the separately distributed desktop extension

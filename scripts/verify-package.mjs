@@ -19,15 +19,29 @@ assert.notEqual(temporaryRoot, root);
 assert.ok(!inside(root, temporaryRoot), 'Package verification must run outside the checkout');
 const workspace = mkdtempSync(join(temporaryRoot, 'nofax-package-smoke-'));
 
-function run(label, args, { cwd, env = process.env, timeout = 120_000 } = {}) {
-  const result = spawnSync(process.execPath, args, {
-    cwd, env, timeout, encoding: 'utf8', windowsHide: true, maxBuffer: 4 * 1024 * 1024
-  });
+function checkedOutput(label, result) {
   if (result.error || result.status !== 0) {
     const npmCode = /(?:npm ERR!|npm error) code ([A-Z0-9_]+)/.exec(result.stderr ?? '')?.[1];
     throw new Error(`${label} failed (${result.error?.code ?? npmCode ?? result.status ?? result.signal})`);
   }
   return result.stdout;
+}
+
+function run(label, args, { cwd, env = process.env, timeout = 120_000 } = {}) {
+  return checkedOutput(label, spawnSync(process.execPath, args, {
+    cwd, env, timeout, encoding: 'utf8', windowsHide: true, maxBuffer: 4 * 1024 * 1024
+  }));
+}
+
+function runInstalledLauncher(mode, { cwd, env }) {
+  // Use only fixed commands and the consumer's explicit npm bin path, never a
+  // globally installed nofax on PATH. Windows .cmd shims require a shell.
+  const args = mode === 'version' ? ['--version'] : ['test', '--offline'];
+  const options = { cwd, env, timeout: 60_000, encoding: 'utf8', windowsHide: true, maxBuffer: 4 * 1024 * 1024 };
+  const result = process.platform === 'win32'
+    ? spawnSync(`.\\node_modules\\.bin\\nofax.cmd ${args.join(' ')}`, { ...options, shell: true })
+    : spawnSync('./node_modules/.bin/nofax', args, options);
+  return checkedOutput(`installed launcher ${mode}`, result);
 }
 
 try {
@@ -63,8 +77,19 @@ try {
   assert.equal(installedMetadata.bin.nofax, 'bin/nofax.mjs');
   assert.ok(existsSync(join(consumer, 'node_modules', '.bin', process.platform === 'win32' ? 'nofax.cmd' : 'nofax')));
 
-  const cli = join(installed, 'bin', 'nofax.mjs');
-  assert.equal(run('installed CLI version', [cli, '--version'], { cwd: consumer, env, timeout: 10_000 }).trim(), metadata.version);
+  const launcher = join(consumer, 'node_modules', '.bin', process.platform === 'win32' ? 'nofax.cmd' : 'nofax');
+  assert.equal(realpathSync(launcher), process.platform === 'win32' ? launcher : join(installed, 'bin', 'nofax.mjs'));
+  assert.equal(runInstalledLauncher('version', { cwd: consumer, env }).trim(), metadata.version);
+  const qualification = JSON.parse(runInstalledLauncher('offline', { cwd: consumer, env }));
+  assert.equal(qualification.offline, 'verified');
+  assert.equal(qualification.mcp.mcpStdio, 'verified');
+  assert.equal(qualification.hooks.hookAdapters, 'verified');
+  assert.equal(qualification.cli.cliRecovery, 'verified');
+  for (const stage of ['nativeClient', 'notificationDelivery', 'humanApproval']) {
+    assert.equal(qualification[stage], 'not_tested');
+  }
+  assert.equal(qualification.authorization, 'none');
+  console.log('Installed npm launcher verified: version and combined offline qualification.');
 
   // These existing offline fixtures import and launch only the installed files.
   // The fixture copies are added after packing; they are not distribution files.
