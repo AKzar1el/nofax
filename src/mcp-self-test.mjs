@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { lstat, mkdir, mkdtemp, readFile, readdir, realpath, rmdir, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -29,6 +29,107 @@ function fixtureRecord(metadata, allowed, terminal = {}) {
 function matchesToolResult(result, expected) {
   return !result.isError && isDeepStrictEqual(result.structuredContent, expected) &&
     isDeepStrictEqual(result.content, [{ type: 'text', text: JSON.stringify(result.structuredContent) }]);
+}
+
+async function removeUnchangedFixtures(home, requestsDir, fixtures) {
+  // Preserve unexpected or modified files as evidence of an unsafe read.
+  if (await realpath(home) !== home) throw new Error('NOFAX_SELF_TEST_CLEANUP');
+  if (requestsDir) {
+    if (await realpath(requestsDir) !== requestsDir ||
+        !isDeepStrictEqual((await readdir(home)).sort(), ['requests']) ||
+        !isDeepStrictEqual((await readdir(requestsDir)).sort(), [...fixtures.keys()].sort())) {
+      throw new Error('NOFAX_SELF_TEST_CLEANUP');
+    }
+    for (const [name, contents] of fixtures) {
+      const path = join(requestsDir, name);
+      if (!(await lstat(path)).isFile() || await readFile(path, 'utf8') !== contents) {
+        throw new Error('NOFAX_SELF_TEST_CLEANUP');
+      }
+    }
+    for (const name of fixtures.keys()) await unlink(join(requestsDir, name));
+    await rmdir(requestsDir);
+  }
+  await rmdir(home);
+}
+
+// Qualify the actual packaged CLI process and its exit codes independently of
+// MCP and hook dispatch. All records are synthetic and lack transport config.
+export async function testCliRecovery() {
+  const report = {
+    cliRecovery: 'failed', metadataCheck: 'not_tested', pendingCheck: 'not_tested',
+    choiceCheck: 'not_tested', approvalExitCheck: 'not_tested', authorization: 'none'
+  };
+  let home;
+  let requestsDir;
+  const fixtures = new Map();
+  const approvals = ['allow', 'deny'].map(decision => ({
+    ...resolvedRequest, requestId: `nfx_self_test_approval_${decision}_0001`, kind: 'approval'
+  }));
+  try {
+    home = await mkdtemp(join(await realpath(tmpdir()), 'nofax-cli-recovery-self-test-'));
+    const directory = join(home, 'requests');
+    await mkdir(directory, { mode: 0o700 });
+    requestsDir = directory;
+    for (const [metadata, allowed, decision] of [
+      [pendingRequest, ['allow', 'deny']],
+      [resolvedRequest, ['allow'], 'allow'],
+      ...approvals.map((metadata, index) => [metadata, ['allow', 'deny'], ['allow', 'deny'][index]])
+    ]) {
+      const name = metadata.requestId + (decision ? '.terminal.json' : '.json');
+      const contents = fixtureRecord(metadata, allowed, decision ? { decision } : {});
+      await writeFile(join(requestsDir, name), contents, { flag: 'wx', mode: 0o600 });
+      fixtures.set(name, contents);
+    }
+    const cli = fileURLToPath(new URL('../bin/nofax.mjs', import.meta.url));
+    const deadline = Date.now() + TIMEOUT_MS;
+    function check(args, exitCode, expected) {
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) throw new Error('NOFAX_CLI_RECOVERY_SELF_TEST_FAILED');
+      const result = spawnSync(process.execPath, [cli, ...args], {
+        env: { ...process.env, NOFAX_HOME: home }, encoding: 'utf8', windowsHide: true,
+        timeout: remaining, maxBuffer: MAX_OUTPUT, killSignal: 'SIGKILL'
+      });
+      if (result.error || result.status !== exitCode || result.stderr !== '' ||
+          !isDeepStrictEqual(JSON.parse(result.stdout), expected)) {
+        throw new Error('NOFAX_CLI_RECOVERY_SELF_TEST_FAILED');
+      }
+    }
+    const wait = (request, exitCode, decision, instruction) => check(
+      ['request-wait', request.requestId, '--local-only'], exitCode, {
+        status: 'resolved', requestId: request.requestId, kind: request.kind, decision,
+        instruction: `${instruction} Match this ID to the original request; never reuse a decision for a different action.`
+      });
+    report.metadataCheck = 'failed';
+    check(['request-history', '--kind', 'choice'], 0, { requests: [resolvedRequest] });
+    check(['request-status', resolvedRequest.requestId], 0, { request: resolvedRequest });
+    report.metadataCheck = 'verified';
+    report.pendingCheck = 'failed';
+    check(['request-wait', pendingRequest.requestId, '--local-only'], 3, {
+      status: 'pending', requestId: pendingRequest.requestId, kind: 'approval', mustWait: true,
+      instruction: `No terminal response is recorded locally. Do not infer approval or resend the request. Run nofax request-wait ${pendingRequest.requestId} to collect a phone response, or repeat nofax request-wait ${pendingRequest.requestId} --local-only to inspect local state.`
+    });
+    report.pendingCheck = 'verified';
+    report.choiceCheck = 'failed';
+    wait(resolvedRequest, 4, 'allow', 'Human choice received. Apply only that explicit choice within the caller\'s existing authority.');
+    report.choiceCheck = 'verified';
+    report.approvalExitCheck = 'failed';
+    wait(approvals[0], 0, 'allow', 'Human approved this request. The caller may continue only within its existing authority.');
+    wait(approvals[1], 2, 'deny', 'Human denied this request. Do not perform the guarded action.');
+    report.approvalExitCheck = 'verified';
+    report.cliRecovery = 'verified';
+  } catch {
+    // Never echo raw subprocess output, paths, or request contents.
+  } finally {
+    if (home) {
+      try {
+        await removeUnchangedFixtures(home, requestsDir, fixtures);
+      } catch {
+        report.cliRecovery = 'failed';
+        report.errorCode = 'NOFAX_CLI_RECOVERY_SELF_TEST_CLEANUP';
+      }
+    }
+  }
+  return report;
 }
 
 // Exercise the installed entrypoint, not a native client's configuration or
@@ -168,26 +269,8 @@ export async function testMcpStdio(expectedVersion) {
       await closed;
     }
     if (home) {
-      // Remove only the exact, unchanged fixtures created by this invocation.
-      // Unexpected or modified files are evidence of an unsafe read; preserve them.
       try {
-        if (await realpath(home) !== home) throw new Error('NOFAX_MCP_SELF_TEST_CLEANUP');
-        if (requestsDir) {
-          if (await realpath(requestsDir) !== requestsDir ||
-              !isDeepStrictEqual((await readdir(home)).sort(), ['requests']) ||
-              !isDeepStrictEqual((await readdir(requestsDir)).sort(), [...fixtures.keys()].sort())) {
-            throw new Error('NOFAX_MCP_SELF_TEST_CLEANUP');
-          }
-          for (const [name, contents] of fixtures) {
-            const path = join(requestsDir, name);
-            if (!(await lstat(path)).isFile() || await readFile(path, 'utf8') !== contents) {
-              throw new Error('NOFAX_MCP_SELF_TEST_CLEANUP');
-            }
-          }
-          for (const name of fixtures.keys()) await unlink(join(requestsDir, name));
-          await rmdir(requestsDir);
-        }
-        await rmdir(home);
+        await removeUnchangedFixtures(home, requestsDir, fixtures);
       } catch {
         report.mcpStdio = 'failed';
         report.errorCode = 'NOFAX_MCP_SELF_TEST_CLEANUP';

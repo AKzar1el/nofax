@@ -828,9 +828,19 @@ export async function runCli(args, overrides = {}) {
           };
         }
         if (flags.offline) {
-          const verified = report.mcpStdio === 'verified' && hooks.hookAdapters === 'verified';
+          let cli;
+          try {
+            const testCliRecovery = overrides.testCliRecoveryImpl ?? (await import('./mcp-self-test.mjs')).testCliRecovery;
+            cli = await testCliRecovery();
+          } catch {
+            cli = {
+              cliRecovery: 'failed', metadataCheck: 'not_tested', pendingCheck: 'not_tested',
+              choiceCheck: 'not_tested', approvalExitCheck: 'not_tested', authorization: 'none'
+            };
+          }
+          const verified = report.mcpStdio === 'verified' && hooks.hookAdapters === 'verified' && cli.cliRecovery === 'verified';
           writeJson(deps.stdout, {
-            offline: verified ? 'verified' : 'failed', mcp: report, hooks,
+            offline: verified ? 'verified' : 'failed', mcp: report, hooks, cli,
             nativeClient: 'not_tested', notificationDelivery: 'not_tested',
             humanApproval: 'not_tested', authorization: 'none'
           });
