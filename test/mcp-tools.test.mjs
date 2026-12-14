@@ -104,10 +104,11 @@ test('all creation receipts identify their stored interaction kind, even with un
       assert.equal(stored.kind, receipt.kind);
       assert.equal(receipt.status, 'pending');
       assert.equal(receipt.mustWait, true);
+      assert.ok(receipt.instruction.includes(`requestId "${receipt.requestId}" and expectedKind "${kind}"`));
       assert.equal(receipt.deliveryStatus, uncertain ? 'uncertain' : undefined);
       assert.equal('decision' in receipt, false);
       assert.equal('responseTopic' in receipt, false);
-      const recovered = await handlers.waitForResponse({ requestId: receipt.requestId }, { includeKind: true, localOnly: true });
+      const recovered = await handlers.waitForResponse({ requestId: receipt.requestId, expectedKind: receipt.kind }, { includeKind: true, localOnly: true });
       assert.equal(recovered.kind, receipt.kind);
       assert.equal(recovered.requestId, receipt.requestId);
       assert.equal(recovered.mustWait, true);

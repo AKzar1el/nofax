@@ -741,7 +741,7 @@ export async function runCli(args, overrides = {}) {
       writeJson(deps.stdout, {
         status: 'pending', requestId, kind, mustWait: true,
         ...(uncertain ? { deliveryStatus: 'uncertain' } : {}),
-        instruction: `${uncertain ? 'Phone notification delivery is uncertain. ' : ''}Do not infer approval or resend the request. Run nofax request-wait ${requestId} until a terminal response is recorded.`
+        instruction: `${uncertain ? 'Phone notification delivery is uncertain. ' : ''}Do not infer approval or resend the request. Run nofax request-wait ${requestId} --expect-kind ${kind} until a terminal response is recorded.`
       });
       // Creating a request is never an approval, even if a response arrives immediately.
       return 3;
