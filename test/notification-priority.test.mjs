@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { runCli } from '../src/cli.mjs';
 import { createMcpToolHandlers } from '../src/mcp-tools.mjs';
 import { buildMcpServer } from '../src/mcp-server.mjs';
-import { sendNotification } from '../src/ntfy.mjs';
+import { createRemoteRequest, requestApproval, sendNotification } from '../src/ntfy.mjs';
 
 const config = {
   version: 1, server: 'https://ntfy.sh',
@@ -58,9 +58,6 @@ test('CLI rejects invalid or duplicate notification priority before reading conf
     assert.equal(f.configReads(), 0);
     assert.deepEqual(f.payloads, []);
   }
-  const f = fixture();
-  assert.equal(await runCli(['approve', '--priority', '1', 'Deploy?'], f.deps), 1);
-  assert.equal(f.configReads(), 0);
 });
 
 test('local MCP one-way notification priority is forwarded and never creates approval actions', async () => {
@@ -79,7 +76,7 @@ test('local MCP one-way notification priority is forwarded and never creates app
   assert.equal(f.payloads.length, 3);
 });
 
-test('local MCP advertises an optional bounded integer priority only on notify', async () => {
+test('local MCP advertises an optional bounded integer priority on notification and request tools', async () => {
   const server = buildMcpServer();
   try {
     const schema = server._registeredTools.nofax_notify.inputSchema;
@@ -90,11 +87,110 @@ test('local MCP advertises an optional bounded integer priority only on notify',
       assert.equal(schema.safeParse({ message: 'Build update', priority }).success, false);
     }
     for (const name of ['nofax_request_approval', 'nofax_request_choice', 'nofax_request_refinement']) {
-      assert.equal(Object.hasOwn(server._registeredTools[name].inputSchema.shape, 'priority'), false);
+      const requestSchema = server._registeredTools[name].inputSchema;
+      const input = { message: 'Review', ...(name === 'nofax_request_choice' ? { options: ['A'] } : {}) };
+      for (const priority of [undefined, 1, 4, 5]) {
+        assert.equal(requestSchema.safeParse({ ...input, priority }).success, true);
+        assert.equal(requestSchema.parse({ ...input, priority }).priority, priority);
+      }
+      for (const priority of [0, 6, 2.5, '2', null]) {
+        assert.equal(requestSchema.safeParse({ ...input, priority }).success, false);
+      }
     }
   } finally {
     await server.close();
   }
+});
+
+test('interactive CLI urgency is bounded before config or request creation', async () => {
+  for (const [command, options] of [
+    [['approve'], []], [['choice'], ['--option', 'A']], [['refine'], []],
+    [['request-start', 'approval'], []], [['request-start', 'choice'], ['--option', 'A']],
+    [['request-start', 'refinement'], []]
+  ]) {
+    const f = fixture();
+    let seen;
+    const blocking = async input => { seen = input; return { decision: 'timeout' }; };
+    const deps = { ...f.deps, requestApprovalImpl: blocking, requestChoiceImpl: blocking,
+      requestRefinementImpl: blocking, requestStartImpl: async (_kind, input) => {
+        seen = input;
+        return { status: 'pending', requestId: 'nfx_abcdefghijklmnopqrstuv01', mustWait: true };
+      } };
+    assert.equal(await runCli([...command, ...options, '--priority', '5', 'Review'], deps), 3);
+    assert.equal(seen.priority, 5);
+    assert.equal(await runCli([...command, ...options, 'Review'], deps), 3);
+    assert.equal(Object.hasOwn(seen, 'priority'), false);
+    const reads = f.configReads();
+    for (const flags of [['--priority', '0'], ['--priority', '2.5'], ['--priority', '05'], ['--priority', '6'], ['--priority', '2', '--priority', '3']]) {
+      seen = undefined;
+      assert.equal(await runCli([...command, ...options, ...flags, 'Review'], deps), 1);
+      assert.equal(seen, undefined);
+      assert.equal(f.configReads(), reads);
+    }
+  }
+});
+
+test('durable MCP requests forward urgency without changing allowed decisions or pending state', async () => {
+  const f = fixture();
+  const saved = [];
+  const handlers = createMcpToolHandlers({ ...f.deps,
+    savePendingRequestImpl: async ({ request }) => { saved.push(request); },
+    createRemoteRequestImpl: input => createRemoteRequest({ ...input, authToken: undefined,
+      fetchImpl: async (_url, init) => { f.payloads.push(JSON.parse(init.body)); return new Response('{}'); }
+    })
+  });
+  for (const [method, extra, allowed] of [
+    ['requestApproval', { allowRefine: true }, ['allow', 'refine', 'deny']],
+    ['requestChoice', { options: ['allow', 'skip'] }, ['allow', 'skip']],
+    ['requestRefinement', {}, ['refine']]
+  ]) {
+    for (const [priority, expected] of [[undefined, 4], [1, 1], [5, 5]]) {
+      const result = await handlers[method]({ message: 'Review', ...extra, priority });
+      assert.equal(result.status, 'pending');
+      assert.equal(result.mustWait, true);
+      assert.equal(f.payloads.at(-1).priority, expected);
+      assert.equal(f.payloads.at(-1).actions.length, allowed.length);
+      assert.deepEqual(saved.at(-1).allowed, allowed);
+      assert.equal(saved.at(-1).status, 'pending');
+    }
+    const reads = f.configReads();
+    const count = saved.length;
+    for (const priority of [0, 6, 1.5, '2', null, NaN]) {
+      await assert.rejects(() => handlers[method]({ message: 'Review', ...extra, priority }), /NOFAX_NOTIFICATION_PRIORITY_INVALID/);
+    }
+    assert.equal(f.configReads(), reads);
+    assert.equal(saved.length, count);
+    assert.equal(f.payloads.length, count);
+  }
+});
+
+test('interactive transport validates urgency before persistence and preserves low-priority receipts', async () => {
+  let persisted = 0;
+  let posts = 0;
+  for (const priority of [0, 6, 2.5, '2', null, NaN]) {
+    await assert.rejects(() => createRemoteRequest({
+      config, title: 'Review', message: 'Review', options: ['allow'], priority,
+      beforePublish: async () => { persisted += 1; },
+      fetchImpl: async () => { posts += 1; return new Response('{}'); }
+    }), /NOFAX_NOTIFICATION_PRIORITY_INVALID/);
+  }
+  assert.equal(persisted, 0);
+  assert.equal(posts, 0);
+  const payloads = [];
+  let requestId;
+  const result = await requestApproval({ config, title: 'Review', message: 'Review', priority: 5,
+    fetchImpl: async (_url, init) => {
+      if (init.method === 'POST') {
+        const payload = JSON.parse(init.body);
+        payloads.push(payload);
+        if (payload.actions) requestId = JSON.parse(payload.actions[0].body).requestId;
+        return new Response('{}');
+      }
+      return new Response(JSON.stringify({ event: 'message', message: JSON.stringify({ v: 1, requestId, decision: 'deny' }) }) + '\n');
+    }
+  });
+  assert.equal(result.decision, 'deny');
+  assert.deepEqual(payloads.map(payload => payload.priority), [5, 2]);
 });
 
 test('direct transport rejects invalid priority before contacting ntfy', async () => {

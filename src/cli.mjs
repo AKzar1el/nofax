@@ -10,7 +10,7 @@ import { handleGeminiHook } from './adapters/gemini.mjs';
 import { redactDiagnosticSecrets } from './protocol.mjs';
 import { isExactDecimalNumber, parseUniqueEnvelope } from './json-envelope.mjs';
 
-const HELP = `nofax - remote approvals and notifications for coding agents\n\nUsage:\n  nofax --version\n  nofax init [--server URL] [--topic TOPIC] [--timeout SECONDS] [--force]\n  nofax doctor\n  nofax test [--round-trip]\n  nofax test --refinement-round-trip\n  nofax test --durable-round-trip\n  nofax test --mcp\n  nofax pending [--limit N]\n  nofax request-status REQUEST_ID\n  nofax request-history [--limit N] [--kind approval|choice|refinement] [--status pending|resolved]\n  nofax request-start approval [--title TITLE] [--allow-refine] (MESSAGE... | --stdin)\n  nofax request-start refinement [--title TITLE] (MESSAGE... | --stdin)\n  nofax request-start choice [--title TITLE] (--option VALUE | --labeled-option VALUE LABEL)... (MESSAGE... | --stdin)\n  nofax request-wait REQUEST_ID [--wait-seconds N | --local-only]\n  nofax notify [--title TITLE] [--priority 1-5] (MESSAGE... | --stdin)\n  nofax approve [--title TITLE] [--timeout SECONDS] [--allow-refine] (MESSAGE... | --stdin)\n  nofax choice [--title TITLE] [--timeout SECONDS] (--option VALUE | --labeled-option VALUE LABEL)... (MESSAGE... | --stdin)\n  nofax refine [--title TITLE] [--timeout SECONDS] (MESSAGE... | --stdin)\n  nofax mcp\n  nofax mcp-config <vscode|gemini|claude-code|pi|codex> [--npx-cmd] [--check [--explain]]\n  nofax config [--show-topic]\n  nofax hook-config <claude|codex|gemini> [--nofax-cmd] [--check [--explain]]\n  nofax hook claude\n  nofax hook codex\n  nofax hook gemini\n\nUse --stdin to read a UTF-8 message until EOF instead of positional text.\nBlocking approve, choice and refine accept a one-off response timeout (5-3600 seconds).\n\nEnvironment:\n  NOFAX_HOME   Override ~/.nofax\n`;
+const HELP = `nofax - remote approvals and notifications for coding agents\n\nUsage:\n  nofax --version\n  nofax init [--server URL] [--topic TOPIC] [--timeout SECONDS] [--force]\n  nofax doctor\n  nofax test [--round-trip]\n  nofax test --refinement-round-trip\n  nofax test --durable-round-trip\n  nofax test --mcp\n  nofax pending [--limit N]\n  nofax request-status REQUEST_ID\n  nofax request-history [--limit N] [--kind approval|choice|refinement] [--status pending|resolved]\n  nofax request-start approval [--title TITLE] [--priority 1-5] [--allow-refine] (MESSAGE... | --stdin)\n  nofax request-start refinement [--title TITLE] [--priority 1-5] (MESSAGE... | --stdin)\n  nofax request-start choice [--title TITLE] [--priority 1-5] (--option VALUE | --labeled-option VALUE LABEL)... (MESSAGE... | --stdin)\n  nofax request-wait REQUEST_ID [--wait-seconds N | --local-only]\n  nofax notify [--title TITLE] [--priority 1-5] (MESSAGE... | --stdin)\n  nofax approve [--title TITLE] [--priority 1-5] [--timeout SECONDS] [--allow-refine] (MESSAGE... | --stdin)\n  nofax choice [--title TITLE] [--priority 1-5] [--timeout SECONDS] (--option VALUE | --labeled-option VALUE LABEL)... (MESSAGE... | --stdin)\n  nofax refine [--title TITLE] [--priority 1-5] [--timeout SECONDS] (MESSAGE... | --stdin)\n  nofax mcp\n  nofax mcp-config <vscode|gemini|claude-code|pi|codex> [--npx-cmd] [--check [--explain]]\n  nofax config [--show-topic]\n  nofax hook-config <claude|codex|gemini> [--nofax-cmd] [--check [--explain]]\n  nofax hook claude\n  nofax hook codex\n  nofax hook gemini\n\nUse --stdin to read a UTF-8 message until EOF instead of positional text.\nBlocking approve, choice and refine accept a one-off response timeout (5-3600 seconds).\n\nEnvironment:\n  NOFAX_HOME   Override ~/.nofax\n`;
 
 const PACKAGE_JSON_URL = new URL('../package.json', import.meta.url);
 const MAX_HOOK_STDIN_BYTES = 1024 * 1024;
@@ -200,6 +200,11 @@ function blockingTimeoutOptions(value) {
     throw new Error('NOFAX_TIMEOUT_INVALID');
   }
   return { timeoutMs: seconds * 1000 };
+}
+
+function notificationPriorityOptions(value) {
+  if (value === undefined) return {};
+  return { priority: validateNotificationPriority(/^[1-5]$/.test(value) ? Number(value) : NaN) };
 }
 
 function decodeHookBytes(bytes) {
@@ -695,14 +700,15 @@ export async function runCli(args, overrides = {}) {
       if (!['approval', 'choice', 'refinement'].includes(kind)) {
         throw new Error('NOFAX_REQUEST_KIND_INVALID');
       }
-      const allowedFlags = ['--title', '--stdin'];
+      const allowedFlags = ['--title', '--stdin', '--priority'];
       if (kind === 'choice') allowedFlags.push('--option', '--labeled-option');
       if (kind === 'approval') allowedFlags.push('--allow-refine');
       const { flags, positionals } = parseArgs(args.slice(2), allowedFlags);
+      const priority = notificationPriorityOptions(flags.priority);
       const message = await readCliMessage(flags, positionals, deps);
       if (!message.trim()) throw new Error('NOFAX_MESSAGE_REQUIRED');
       if (flags.title !== undefined && !flags.title.trim()) throw new Error('NOFAX_TITLE_REQUIRED');
-      const input = { message, ...(flags.title === undefined ? {} : { title: flags.title }) };
+      const input = { message, ...priority, ...(flags.title === undefined ? {} : { title: flags.title }) };
       if (flags.allowRefine) input.allowRefine = true;
       if (kind === 'choice') {
         const options = flags.options ?? [];
@@ -875,28 +881,29 @@ export async function runCli(args, overrides = {}) {
 
     if (command === 'notify') {
       const { flags, positionals } = parseArgs(args.slice(1), ['--title', '--stdin', '--priority']);
-      const priority = flags.priority === undefined ? undefined :
-        validateNotificationPriority(/^[1-5]$/.test(flags.priority) ? Number(flags.priority) : NaN);
+      const priority = notificationPriorityOptions(flags.priority);
       const message = await readCliMessage(flags, positionals, deps);
       const config = await deps.loadConfigImpl({ env: deps.env });
       await deps.sendNotificationImpl({
         config,
         title: flags.title ?? 'Nofax',
         message,
-        ...(priority === undefined ? {} : { priority })
+        ...priority
       });
       deps.stdout.write('Notification sent.\n');
       return 0;
     }
 
     if (command === 'approve') {
-      const { flags, positionals } = parseArgs(args.slice(1), ['--title', '--stdin', '--allow-refine', '--timeout']);
+      const { flags, positionals } = parseArgs(args.slice(1), ['--title', '--stdin', '--allow-refine', '--timeout', '--priority']);
       const timeout = blockingTimeoutOptions(flags.timeout);
+      const priority = notificationPriorityOptions(flags.priority);
       const message = await readCliMessage(flags, positionals, deps);
       const config = await deps.loadConfigImpl({ env: deps.env });
       const result = await deps.requestApprovalImpl({
         config,
         ...timeout,
+        ...priority,
         title: flags.title ?? 'Nofax approval',
         message,
         ...(flags.allowRefine ? { includeRefine: true } : {})
@@ -915,8 +922,9 @@ export async function runCli(args, overrides = {}) {
     }
 
     if (command === 'choice') {
-      const { flags, positionals } = parseArgs(args.slice(1), ['--title', '--option', '--labeled-option', '--stdin', '--timeout']);
+      const { flags, positionals } = parseArgs(args.slice(1), ['--title', '--option', '--labeled-option', '--stdin', '--timeout', '--priority']);
       const timeout = blockingTimeoutOptions(flags.timeout);
+      const priority = notificationPriorityOptions(flags.priority);
       const message = await readCliMessage(flags, positionals, deps);
       const options = flags.options ?? [];
       const allowed = normalizeOptions(options).map(({ value }) => value);
@@ -926,6 +934,7 @@ export async function runCli(args, overrides = {}) {
       const result = await deps.requestChoiceImpl({
         config,
         ...timeout,
+        ...priority,
         title: flags.title ?? 'Nofax choice',
         message,
         options
@@ -941,13 +950,15 @@ export async function runCli(args, overrides = {}) {
     }
 
     if (command === 'refine') {
-      const { flags, positionals } = parseArgs(args.slice(1), ['--title', '--stdin', '--timeout']);
+      const { flags, positionals } = parseArgs(args.slice(1), ['--title', '--stdin', '--timeout', '--priority']);
       const timeout = blockingTimeoutOptions(flags.timeout);
+      const priority = notificationPriorityOptions(flags.priority);
       const message = await readCliMessage(flags, positionals, deps);
       const config = await deps.loadConfigImpl({ env: deps.env });
       const result = await deps.requestRefinementImpl({
         config,
         ...timeout,
+        ...priority,
         title: flags.title ?? 'Nofax refinement',
         message
       });

@@ -222,7 +222,14 @@ length limits and visible-text safeguards still apply. Piping keeps the
 message out of Nofax's process arguments, but does not hide it from the
 notification provider or recipients. Never send secrets.
 
-Each command records the request before publishing its phone notification and
+All three `request-start` modes and the blocking `approve`, `choice` and
+`refine` commands accept `--priority 1-5` to control phone notification urgency.
+For example, `nofax request-start approval --priority 5 "Urgent review"`.
+Omitting the flag preserves priority 4. Priority affects notification delivery
+presentation only, not the approval gate, wait duration, or confirmation priority.
+Native hooks keep their existing default.
+
+Each `request-start` command records the request before publishing its phone notification and
 returns JSON with `status: "pending"`, `requestId`, `kind` and `mustWait: true`.
 Exit code `3` means a pending request, never approval; `1` means an error.
 Save the returned ID and use `request-wait` below. If delivery is uncertain,
@@ -541,8 +548,10 @@ Local MCP exposes:
 - `nofax_list_pending`
 - `nofax_list_request_history` (local only)
 
-Local `nofax_notify` also accepts an optional integer `priority` (1-5),
-for example `{"message":"Build finished","priority":2}`. The default is 4.
+Local `nofax_notify` and all three `nofax_request_*` tools accept an optional
+integer `priority` (1-5), for example `{"message":"Build finished","priority":2}`
+for a routine notification or `{"message":"Urgent review","priority":5}` for
+an approval request. The default is 4. Urgency never changes decision authority.
 The remote Worker notification interface is unchanged.
 
 Interactive requests return a durable request ID. `nofax_wait_for_response` performs a bounded wait; callers must repeat the wait while the request remains pending rather than infer approval.

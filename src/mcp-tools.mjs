@@ -218,7 +218,8 @@ export function createMcpToolHandlers(overrides = {}) {
       return { status: 'sent' };
     },
 
-    async requestApproval({ title = 'Nofax approval', message, allowRefine = false }) {
+    async requestApproval({ title = 'Nofax approval', message, allowRefine = false, priority }) {
+      if (priority !== undefined) validateNotificationPriority(priority);
       const current = await config();
       return createDurableRemote('approval', {
         config: current,
@@ -228,11 +229,13 @@ export function createMcpToolHandlers(overrides = {}) {
           { value: 'allow', label: 'Allow' },
           { value: 'deny', label: 'Deny' }
         ],
-        includeRefine: allowRefine === true
+        includeRefine: allowRefine === true,
+        ...(priority === undefined ? {} : { priority })
       });
     },
 
-    async requestChoice({ title = 'Nofax choice', message, options }) {
+    async requestChoice({ title = 'Nofax choice', message, options, priority }) {
+      if (priority !== undefined) validateNotificationPriority(priority);
       const current = await config();
       const normalized = validateChoiceOptions(options);
       return createDurableRemote('choice', {
@@ -240,18 +243,21 @@ export function createMcpToolHandlers(overrides = {}) {
         title: validateText(title, 'TITLE', 120),
         message: validateText(message, 'MESSAGE'),
         options: normalized,
-        includeRefine: false
+        includeRefine: false,
+        ...(priority === undefined ? {} : { priority })
       });
     },
 
-    async requestRefinement({ title = 'Nofax refinement', message }) {
+    async requestRefinement({ title = 'Nofax refinement', message, priority }) {
+      if (priority !== undefined) validateNotificationPriority(priority);
       const current = await config();
       return createDurableRemote('refinement', {
         config: current,
         title: validateText(title, 'TITLE', 120),
         message: validateText(message, 'MESSAGE'),
         options: [],
-        includeRefine: true
+        includeRefine: true,
+        ...(priority === undefined ? {} : { priority })
       });
     },
 
