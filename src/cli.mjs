@@ -10,7 +10,7 @@ import { handleGeminiHook } from './adapters/gemini.mjs';
 import { redactDiagnosticSecrets } from './protocol.mjs';
 import { isExactDecimalNumber, parseUniqueEnvelope } from './json-envelope.mjs';
 
-const HELP = `nofax - remote approvals and notifications for coding agents\n\nUsage:\n  nofax --version\n  nofax init [--server URL] [--topic TOPIC] [--timeout SECONDS] [--force]\n  nofax doctor\n  nofax test [--round-trip]\n  nofax test --refinement-round-trip\n  nofax test --durable-round-trip\n  nofax test --mcp\n  nofax test --hooks\n  nofax test --offline\n  nofax pending [--limit N]\n  nofax request-status REQUEST_ID\n  nofax request-history [--limit N] [--kind approval|choice|refinement] [--status pending|resolved] [--since UTC] [--before UTC]\n  nofax request-start approval [--title TITLE] [--priority 1-5] [--allow-refine] (MESSAGE... | --stdin)\n  nofax request-start refinement [--title TITLE] [--priority 1-5] (MESSAGE... | --stdin)\n  nofax request-start choice [--title TITLE] [--priority 1-5] (--option VALUE | --labeled-option VALUE LABEL)... (MESSAGE... | --stdin)\n  nofax request-wait REQUEST_ID [--expect-kind approval|choice|refinement] [--wait-seconds N | --local-only]\n  nofax notify [--title TITLE] [--priority 1-5] (MESSAGE... | --stdin)\n  nofax approve [--title TITLE] [--priority 1-5] [--timeout SECONDS] [--allow-refine] (MESSAGE... | --stdin)\n  nofax choice [--title TITLE] [--priority 1-5] [--timeout SECONDS] (--option VALUE | --labeled-option VALUE LABEL)... (MESSAGE... | --stdin)\n  nofax refine [--title TITLE] [--priority 1-5] [--timeout SECONDS] (MESSAGE... | --stdin)\n  nofax mcp\n  nofax mcp-config <vscode|gemini|claude-code|pi|codex> [--npx-cmd] [--check [--explain]]\n  nofax config [--show-topic]\n  nofax hook-config <claude|codex|gemini> [--nofax-cmd] [--check [--explain]]\n  nofax hook claude\n  nofax hook codex\n  nofax hook gemini\n\nUse --stdin to read a UTF-8 message until EOF instead of positional text.\nBlocking approve, choice and refine accept a one-off response timeout (5-3600 seconds).\n\nEnvironment:\n  NOFAX_HOME   Override ~/.nofax\n`;
+const HELP = `nofax - remote approvals and notifications for coding agents\n\nUsage:\n  nofax --version\n  nofax init [--server URL] [--topic TOPIC] [--timeout SECONDS] [--force]\n  nofax doctor\n  nofax test [--round-trip]\n  nofax test --refinement-round-trip\n  nofax test --durable-round-trip\n  nofax test --mcp\n  nofax test --hooks\n  nofax test --offline\n  nofax pending [--limit N]\n  nofax request-status REQUEST_ID\n  nofax request-history [--limit N] [--kind approval|choice|refinement] [--status pending|resolved] [--since UTC] [--before UTC]\n  nofax request-start approval [--title TITLE] [--priority 1-5] [--allow-refine] (MESSAGE... | --stdin)\n  nofax request-start refinement [--title TITLE] [--priority 1-5] (MESSAGE... | --stdin)\n  nofax request-start choice [--title TITLE] [--priority 1-5] (--option VALUE | --labeled-option VALUE LABEL)... (MESSAGE... | --stdin)\n  nofax request-wait REQUEST_ID [--expect-kind approval|choice|refinement] [--wait-seconds N | --local-only]\n  nofax notify [--title TITLE] [--priority 1-5] (MESSAGE... | --stdin)\n  nofax approve [--title TITLE] [--priority 1-5] [--timeout SECONDS] [--allow-refine] (MESSAGE... | --stdin)\n  nofax choice [--title TITLE] [--priority 1-5] [--timeout SECONDS] (--option VALUE | --labeled-option VALUE LABEL)... (MESSAGE... | --stdin)\n  nofax refine [--title TITLE] [--priority 1-5] [--timeout SECONDS] (MESSAGE... | --stdin)\n  nofax mcp\n  nofax mcp-config <vscode|gemini|claude-code|pi|codex> [--npx-cmd|--installed|--nofax-cmd] [--check [--explain]]\n  nofax config [--show-topic]\n  nofax hook-config <claude|codex|gemini> [--nofax-cmd] [--check [--explain]]\n  nofax hook claude\n  nofax hook codex\n  nofax hook gemini\n\nUse --stdin to read a UTF-8 message until EOF instead of positional text.\nBlocking approve, choice and refine accept a one-off response timeout (5-3600 seconds).\n\nEnvironment:\n  NOFAX_HOME   Override ~/.nofax\n`;
 
 const PACKAGE_JSON_URL = new URL('../package.json', import.meta.url);
 const MAX_HOOK_STDIN_BYTES = 1024 * 1024;
@@ -94,6 +94,12 @@ function parseArgs(args, allowedFlags = []) {
       if (!allowedFlags.includes(value)) throw new Error('NOFAX_UNKNOWN_FLAG:--npx-cmd');
       if (flags.npxCmd) throw new Error('NOFAX_DUPLICATE_FLAG:--npx-cmd');
       flags.npxCmd = true;
+      continue;
+    }
+    if (value === '--installed') {
+      if (!allowedFlags.includes(value)) throw new Error('NOFAX_UNKNOWN_FLAG:--installed');
+      if (flags.installed) throw new Error('NOFAX_DUPLICATE_FLAG:--installed');
+      flags.installed = true;
       continue;
     }
     if (value === '--nofax-cmd') {
@@ -301,8 +307,10 @@ async function readCliMessage(flags, positionals, deps) {
   return message;
 }
 
-function mcpConfigPreview(client, npxCmd) {
-  const launch = { command: npxCmd ? 'npx.cmd' : 'npx', args: ['-y', 'nofax', 'mcp'] };
+function mcpConfigPreview(client, flags) {
+  const launch = flags.installed || flags.nofaxCmd
+    ? { command: flags.nofaxCmd ? 'nofax.cmd' : 'nofax', args: ['mcp'] }
+    : { command: flags.npxCmd ? 'npx.cmd' : 'npx', args: ['-y', 'nofax', 'mcp'] };
   // Leave headroom for a bounded 240-second wait and transport confirmation.
   if (client === 'codex') return { mcp_servers: { nofax: { ...launch, tool_timeout_sec: 300 } } };
   if (client === 'vscode') return { servers: { nofax: { type: 'stdio', ...launch } } };
@@ -1037,12 +1045,15 @@ export async function runCli(args, overrides = {}) {
     }
 
     if (command === 'mcp-config') {
-      const { flags, positionals } = parseArgs(args.slice(1), ['--npx-cmd', '--check', '--explain']);
+      const { flags, positionals } = parseArgs(args.slice(1), ['--npx-cmd', '--installed', '--nofax-cmd', '--check', '--explain']);
       const [client, ...rest] = positionals;
       rejectUnexpectedArgs(rest);
       if (!['vscode', 'gemini', 'claude-code', 'pi', 'codex'].includes(client)) throw new Error('NOFAX_MCP_CLIENT_UNSUPPORTED');
       if (flags.explain && !flags.check) throw new Error('NOFAX_MCP_EXPLAIN_REQUIRES_CHECK');
-      const preview = mcpConfigPreview(client, flags.npxCmd);
+      if ([flags.npxCmd, flags.installed, flags.nofaxCmd].filter(Boolean).length > 1) {
+        throw new Error('NOFAX_MCP_LAUNCHER_CONFLICT');
+      }
+      const preview = mcpConfigPreview(client, flags);
       if (flags.check) {
         let result;
         try {

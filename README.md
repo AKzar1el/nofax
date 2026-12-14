@@ -583,6 +583,24 @@ and malformed input is still rejected without revealing its contents.
 
 For other stdio MCP clients, set the command to `npx` with arguments `["-y", "nofax", "mcp"]`. The final `mcp` argument is required: running `npx -y nofax` without it prints the CLI usage and exits instead of starting a server. On Windows, use `npx.cmd` when a PowerShell script-execution policy prevents the `.ps1` shim from running. Complete the Quick start configuration before using notification or approval tools.
 
+If you already installed and qualified Nofax locally, all five preview and
+check targets also support `--installed` (command `nofax`, arguments `["mcp"]`)
+or `--nofax-cmd` (the Windows `nofax.cmd` shim). This avoids an `npx` package
+resolution step when the MCP client starts. For example:
+
+```bash
+nofax mcp-config vscode --installed
+cat mcp.json | nofax mcp-config vscode --installed --check --explain
+```
+
+Use the same launcher flag for preview and check; these flags are mutually
+exclusive with each other and with `--npx-cmd`. Replace the existing entry
+rather than registering a second server. The client must be able to resolve
+the installed executable on its own PATH. A matching preview does not verify
+the executable, its version, client trust, native handshake, phone delivery,
+or human approval. Run `nofax test --offline` against your installed version
+and follow the client's normal trust and connection checks separately.
+
 Local MCP exposes:
 
 - `nofax_notify`
