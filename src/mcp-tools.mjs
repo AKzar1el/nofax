@@ -20,15 +20,15 @@ import {
 const MAX_WAIT_SECONDS = 240;
 const DEFAULT_WAIT_SECONDS = 240;
 
-export const WAIT_REQUIRED = (requestId) =>
-  `WAIT REQUIRED: human response for ${requestId} is still pending. Do not continue, infer approval, or complete the guarded action. Call nofax_wait_for_response with requestId "${requestId}" and repeat whenever it returns pending until a terminal response is returned.`;
+export const WAIT_REQUIRED = (requestId, expectedKind) =>
+  `WAIT REQUIRED: human response for ${requestId} is still pending. Do not continue, infer approval, or complete the guarded action. Call nofax_wait_for_response with requestId "${requestId}"${expectedKind === undefined ? '' : ` and expectedKind "${expectedKind}"`} and repeat whenever it returns pending until a terminal response is returned.`;
 
-function pendingResult(requestId) {
+function pendingResult(requestId, expectedKind) {
   return {
     status: 'pending',
     requestId,
     mustWait: true,
-    instruction: WAIT_REQUIRED(requestId)
+    instruction: WAIT_REQUIRED(requestId, expectedKind)
   };
 }
 
@@ -178,7 +178,7 @@ export function createMcpToolHandlers(overrides = {}) {
       createdAt: new Date(deps.nowImpl()).toISOString()
     };
     await deps.savePendingRequestImpl({ home: deps.home, env: deps.env, request });
-    return { ...pendingResult(remote.requestId), kind };
+    return { ...pendingResult(remote.requestId, kind), kind };
   }
 
   async function createDurableRemote(kind, input) {

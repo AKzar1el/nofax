@@ -269,7 +269,8 @@ Native hooks keep their existing default.
 Each `request-start` command records the request before publishing its phone notification and
 returns JSON with `status: "pending"`, `requestId`, `kind` and `mustWait: true`.
 Exit code `3` means a pending request, never approval; `1` means an error.
-Save the returned ID and use `request-wait` below. If delivery is uncertain,
+Save the returned ID and kind together. The receipt includes a ready-to-use
+`request-wait` command with `--expect-kind` for that kind. If delivery is uncertain,
 the pending JSON also includes `deliveryStatus: "uncertain"`: do not
 automatically resend or create another request. Use the same ID, or recover it
 with `request-history` if the terminal was interrupted before printing it.
@@ -609,6 +610,7 @@ result with `kind: "approval"` and `decision: "allow"` as human approval of
 the matching original request, within the caller's existing authority. A
 choice value named `allow` is not approval. The remote Worker is unchanged.
 
+The creation receipt's wait instruction includes both the ID and expected kind.
 When handing the receipt to another local MCP client, pass its original kind
 as `expectedKind`, for example `{"requestId":"REQUEST_ID","expectedKind":"approval"}`.
 A mismatch fails before transport or disclosure of any recorded decision.

@@ -91,13 +91,13 @@ for (const [kind, flags, expectedAllowed, response, exit] of [
     const pending = JSON.parse(output.stdout);
     assert.deepEqual(pending, {
       status: 'pending', requestId, kind, mustWait: true,
-      instruction: `Do not infer approval or resend the request. Run nofax request-wait ${requestId} until a terminal response is recorded.`
+      instruction: `Do not infer approval or resend the request. Run nofax request-wait ${requestId} --expect-kind ${kind} until a terminal response is recorded.`
     });
     assert.equal(posts, 1);
     const durable = await loadRequest({ home, requestId });
     assert.equal(durable.kind, kind);
     assert.deepEqual(durable.allowed, expectedAllowed);
-    const wait = await invoke(['request-wait', requestId, '--wait-seconds', '1'], {
+    const wait = await invoke(['request-wait', requestId, '--expect-kind', kind, '--wait-seconds', '1'], {
       waitForResponseImpl: input => handler.waitForResponse(input, { includeKind: true })
     });
     assert.equal(wait.code, exit, wait.stderr);
@@ -130,6 +130,7 @@ test('ambiguous delivery preserves the exact durable handle and does not approve
   assert.equal(pending.deliveryStatus, 'uncertain');
   assert.match(pending.instruction, /delivery is uncertain/i);
   assert.match(pending.instruction, /Do not infer approval or resend/);
+  assert.ok(pending.instruction.includes(`nofax request-wait ${pending.requestId} --expect-kind approval`));
   assert.equal(pending.decision, undefined);
   assert.equal((await loadRequest({ home, requestId: pending.requestId })).status, 'pending');
   assert.ok(!result.stdout.includes(config.topic));
