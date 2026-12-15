@@ -44,6 +44,14 @@ test('installed CLI can qualify MCP, hooks and CLI recovery without configuratio
     cliRecovery: 'verified', metadataCheck: 'verified', pendingCheck: 'verified',
     choiceCheck: 'verified', approvalExitCheck: 'verified', authorization: 'none'
   });
+  const cliRecovery = run('--cli-recovery');
+  assert.ifError(cliRecovery.error);
+  assert.equal(cliRecovery.status, 0, cliRecovery.stderr);
+  assert.equal(cliRecovery.stderr, '');
+  assert.deepEqual(JSON.parse(cliRecovery.stdout), {
+    ...qualification.cli, nativeClient: 'not_tested',
+    notificationDelivery: 'not_tested', humanApproval: 'not_tested'
+  });
   const hooks = run('--hooks');
   assert.ifError(hooks.error);
   assert.equal(hooks.status, 0, hooks.stderr);
@@ -52,14 +60,14 @@ test('installed CLI can qualify MCP, hooks and CLI recovery without configuratio
   assert.equal(qualification.notificationDelivery, 'not_tested');
   assert.equal(qualification.humanApproval, 'not_tested');
   assert.equal(qualification.authorization, 'none');
-  for (const mode of ['--round-trip', '--refinement-round-trip', '--durable-round-trip', '--mcp', '--hooks', '--offline']) {
+  for (const mode of ['--round-trip', '--refinement-round-trip', '--durable-round-trip', '--mcp', '--hooks', '--offline', '--cli-recovery']) {
     const invalid = run('--offline', mode);
     assert.ifError(invalid.error);
     assert.equal(invalid.status, 1);
     assert.equal(invalid.stdout, '');
     assert.match(invalid.stderr, /NOFAX_(TEST_MODE_CONFLICT|DUPLICATE_FLAG)/);
   }
-  for (const flags of [['--mcp', '--round-trip'], ['--mcp', '--mcp']]) {
+  for (const flags of [['--mcp', '--round-trip'], ['--mcp', '--mcp'], ['--cli-recovery', '--cli-recovery'], ['--cli-recovery', '--json']]) {
     const invalid = run(...flags);
     assert.ifError(invalid.error);
     assert.equal(invalid.status, 1);
@@ -69,6 +77,38 @@ test('installed CLI can qualify MCP, hooks and CLI recovery without configuratio
   assert.deepEqual(await readdir(home), ['config.json']);
   assert.equal(await readFile(join(home, 'config.json'), 'utf8'), original);
   assert.deepEqual(await readdir(fixtureTemp), []);
+});
+
+test('standalone CLI recovery qualification runs only the offline CLI stage and sanitizes failures', async () => {
+  for (const status of ['verified', 'failed', 'throws']) {
+    let stdout = '';
+    let stderr = '';
+    const calls = [];
+    const unexpected = async () => { calls.push('unexpected'); throw new Error('unexpected operation'); };
+    const code = await runCli(['test', '--cli-recovery'], {
+      stdout: { write: value => { stdout += value; } },
+      stderr: { write: value => { stderr += value; } },
+      loadConfigImpl: unexpected, sendNotificationImpl: unexpected,
+      requestApprovalImpl: unexpected, requestChoiceImpl: unexpected,
+      requestRefinementImpl: unexpected, requestStartImpl: unexpected,
+      testHookAdaptersImpl: unexpected, testMcpStdioImpl: unexpected,
+      testCliRecoveryImpl: async () => {
+        calls.push('cli');
+        if (status === 'throws') throw new Error('synthetic private failure');
+        return { cliRecovery: status, authorization: 'none' };
+      }
+    });
+    assert.deepEqual(calls, ['cli']);
+    assert.equal(code, status === 'verified' ? 0 : 1);
+    const result = JSON.parse(stdout);
+    assert.equal(result.cliRecovery, status === 'throws' ? 'failed' : status);
+    for (const field of ['nativeClient', 'notificationDelivery', 'humanApproval']) {
+      assert.equal(result[field], 'not_tested');
+    }
+    assert.equal(result.authorization, 'none');
+    assert.equal(stderr, '');
+    assert.doesNotMatch(stdout, /synthetic private failure/);
+  }
 });
 
 test('MCP self-test fails closed on a server identity mismatch', { timeout: 15000 }, async () => {
