@@ -10,7 +10,7 @@ import { handleGeminiHook } from './adapters/gemini.mjs';
 import { redactDiagnosticSecrets } from './protocol.mjs';
 import { isExactDecimalNumber, parseUniqueEnvelope } from './json-envelope.mjs';
 
-const HELP = `nofax - remote approvals and notifications for coding agents\n\nUsage:\n  nofax --version\n  nofax init [--server URL] [--topic TOPIC] [--timeout SECONDS] [--force]\n  nofax doctor\n  nofax test [--round-trip]\n  nofax test --refinement-round-trip\n  nofax test --durable-round-trip\n  nofax test --mcp\n  nofax test --hooks\n  nofax test --offline\n  nofax pending [--limit N]\n  nofax request-status REQUEST_ID\n  nofax request-history [--limit N] [--kind approval|choice|refinement] [--status pending|resolved] [--since UTC] [--before UTC]\n  nofax request-start approval [--title TITLE] [--priority 1-5] [--allow-refine] (MESSAGE... | --stdin)\n  nofax request-start refinement [--title TITLE] [--priority 1-5] (MESSAGE... | --stdin)\n  nofax request-start choice [--title TITLE] [--priority 1-5] (--option VALUE | --labeled-option VALUE LABEL)... (MESSAGE... | --stdin)\n  nofax request-wait REQUEST_ID [--expect-kind approval|choice|refinement] [--wait-seconds N | --local-only]\n  nofax notify [--title TITLE] [--priority 1-5] (MESSAGE... | --stdin)\n  nofax approve [--title TITLE] [--priority 1-5] [--timeout SECONDS] [--allow-refine] (MESSAGE... | --stdin)\n  nofax choice [--title TITLE] [--priority 1-5] [--timeout SECONDS] (--option VALUE | --labeled-option VALUE LABEL)... (MESSAGE... | --stdin)\n  nofax refine [--title TITLE] [--priority 1-5] [--timeout SECONDS] (MESSAGE... | --stdin)\n  nofax mcp\n  nofax mcp-config <vscode|gemini|claude-code|pi|codex> [--npx-cmd|--installed|--nofax-cmd] [--check [--explain]]\n  nofax config [--show-topic]\n  nofax hook-config <claude|codex|gemini> [--nofax-cmd] [--check [--explain]]\n  nofax hook claude\n  nofax hook codex\n  nofax hook gemini\n\nUse --stdin to read a UTF-8 message until EOF instead of positional text.\nBlocking approve, choice and refine accept a one-off response timeout (5-3600 seconds).\n\nEnvironment:\n  NOFAX_HOME   Override ~/.nofax\n`;
+const HELP = `nofax - remote approvals and notifications for coding agents\n\nUsage:\n  nofax --version\n  nofax init [--server URL] [--topic TOPIC] [--timeout SECONDS] [--force]\n  nofax doctor\n  nofax test [--round-trip | --json]\n  nofax test --refinement-round-trip\n  nofax test --durable-round-trip\n  nofax test --mcp\n  nofax test --hooks\n  nofax test --offline\n  nofax pending [--limit N]\n  nofax request-status REQUEST_ID\n  nofax request-history [--limit N] [--kind approval|choice|refinement] [--status pending|resolved] [--since UTC] [--before UTC]\n  nofax request-start approval [--title TITLE] [--priority 1-5] [--allow-refine] (MESSAGE... | --stdin)\n  nofax request-start refinement [--title TITLE] [--priority 1-5] (MESSAGE... | --stdin)\n  nofax request-start choice [--title TITLE] [--priority 1-5] (--option VALUE | --labeled-option VALUE LABEL)... (MESSAGE... | --stdin)\n  nofax request-wait REQUEST_ID [--expect-kind approval|choice|refinement] [--wait-seconds N | --local-only]\n  nofax notify [--title TITLE] [--priority 1-5] [--json] (MESSAGE... | --stdin)\n  nofax approve [--title TITLE] [--priority 1-5] [--timeout SECONDS] [--allow-refine] (MESSAGE... | --stdin)\n  nofax choice [--title TITLE] [--priority 1-5] [--timeout SECONDS] (--option VALUE | --labeled-option VALUE LABEL)... (MESSAGE... | --stdin)\n  nofax refine [--title TITLE] [--priority 1-5] [--timeout SECONDS] (MESSAGE... | --stdin)\n  nofax mcp\n  nofax mcp-config <vscode|gemini|claude-code|pi|codex> [--npx-cmd|--installed|--nofax-cmd] [--check [--explain]]\n  nofax config [--show-topic]\n  nofax hook-config <claude|codex|gemini> [--nofax-cmd] [--check [--explain]]\n  nofax hook claude\n  nofax hook codex\n  nofax hook gemini\n\nUse --stdin to read a UTF-8 message until EOF instead of positional text.\nBlocking approve, choice and refine accept a one-off response timeout (5-3600 seconds).\n\nEnvironment:\n  NOFAX_HOME   Override ~/.nofax\n`;
 
 const PACKAGE_JSON_URL = new URL('../package.json', import.meta.url);
 const MAX_HOOK_STDIN_BYTES = 1024 * 1024;
@@ -142,6 +142,12 @@ function parseArgs(args, allowedFlags = []) {
       if (!allowedFlags.includes(value)) throw new Error('NOFAX_UNKNOWN_FLAG:--offline');
       if (flags.offline) throw new Error('NOFAX_DUPLICATE_FLAG:--offline');
       flags.offline = true;
+      continue;
+    }
+    if (value === '--json') {
+      if (!allowedFlags.includes(value)) throw new Error('NOFAX_UNKNOWN_FLAG:--json');
+      if (flags.json) throw new Error('NOFAX_DUPLICATE_FLAG:--json');
+      flags.json = true;
       continue;
     }
     if (value === '--stdin') {
@@ -286,6 +292,31 @@ async function readStdin(stdinText, stdinStream = process.stdin) {
 
 function writeJson(stream, value) {
   stream.write(`${JSON.stringify(value)}\n`);
+}
+
+async function publishOneWay(deps, input, json, successMessage) {
+  if (!json) {
+    await deps.sendNotificationImpl(input);
+    deps.stdout.write(`${successMessage}\n`);
+    return 0;
+  }
+  const receipt = {
+    notificationDelivery: 'not_tested', humanApproval: 'not_tested', authorization: 'none'
+  };
+  try {
+    await deps.sendNotificationImpl(input);
+  } catch (error) {
+    // Never echo provider prose or infer rejection from a missing acknowledgment.
+    const publication = error?.deliveryState === 'not_applied' ? 'not_applied'
+      : error?.deliveryState === 'ambiguous' ? 'uncertain' : 'unverified';
+    const errorCode = typeof error?.message === 'string' &&
+      /^NOFAX_NTFY_PUBLISH_(?:[1-5][0-9]{2}|NETWORK|TIMEOUT)$/.test(error.message)
+      ? error.message : 'NOFAX_NOTIFICATION_PUBLICATION_UNVERIFIED';
+    writeJson(deps.stdout, { publication, ...receipt, errorCode });
+    return 1;
+  }
+  writeJson(deps.stdout, { publication: 'accepted', ...receipt });
+  return 0;
 }
 
 async function readCliMessage(flags, positionals, deps) {
@@ -809,9 +840,9 @@ export async function runCli(args, overrides = {}) {
     }
 
     if (command === 'test') {
-      const { flags, positionals } = parseArgs(args.slice(1), ['--round-trip', '--refinement-round-trip', '--durable-round-trip', '--mcp', '--hooks', '--offline']);
+      const { flags, positionals } = parseArgs(args.slice(1), ['--round-trip', '--refinement-round-trip', '--durable-round-trip', '--mcp', '--hooks', '--offline', '--json']);
       rejectUnexpectedArgs(positionals);
-      if ([flags.roundTrip, flags.refinementRoundTrip, flags.durableRoundTrip, flags.mcp, flags.hooks, flags.offline].filter(Boolean).length > 1) {
+      if ([flags.roundTrip, flags.refinementRoundTrip, flags.durableRoundTrip, flags.mcp, flags.hooks, flags.offline, flags.json].filter(Boolean).length > 1) {
         throw new Error('NOFAX_TEST_MODE_CONFLICT');
       }
       let hooks;
@@ -934,28 +965,24 @@ export async function runCli(args, overrides = {}) {
         }
         throw new Error('NOFAX_TEST_RESPONSE_INVALID');
       }
-      await deps.sendNotificationImpl({
+      return await publishOneWay(deps, {
         config,
         title: 'Nofax is connected',
         message: 'If you can read this on your phone, Nofax is ready.'
-      });
-      deps.stdout.write('Test notification sent.\n');
-      return 0;
+      }, flags.json, 'Test notification sent.');
     }
 
     if (command === 'notify') {
-      const { flags, positionals } = parseArgs(args.slice(1), ['--title', '--stdin', '--priority']);
+      const { flags, positionals } = parseArgs(args.slice(1), ['--title', '--stdin', '--priority', '--json']);
       const priority = notificationPriorityOptions(flags.priority);
       const message = await readCliMessage(flags, positionals, deps);
       const config = await deps.loadConfigImpl({ env: deps.env });
-      await deps.sendNotificationImpl({
+      return await publishOneWay(deps, {
         config,
         title: flags.title ?? 'Nofax',
         message,
         ...priority
-      });
-      deps.stdout.write('Notification sent.\n');
-      return 0;
+      }, flags.json, 'Notification sent.');
     }
 
     if (command === 'approve') {

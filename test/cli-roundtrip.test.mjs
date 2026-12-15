@@ -79,7 +79,8 @@ test('plain test retains one-way behavior and malformed round-trip arguments hav
   assert.equal(sends, 1);
   const help = capture();
   assert.equal(await runCli(['--help'], { stdout: help, stderr: capture() }), 0);
-  assert.match(help.read(), /nofax test \[--round-trip\]/);
+  assert.match(help.read(), /nofax test \[--round-trip \| --json\]/);
+  assert.match(help.read(), /nofax notify .*\[--json\]/);
   for (const args of [['test', '--round-trip', 'extra'], ['test', '--round-trip', '--round-trip'],
     ['test', '--unknown'], ['notify', '--round-trip', 'Message'], ['test', '--', '--round-trip']]) {
     let effects = 0;

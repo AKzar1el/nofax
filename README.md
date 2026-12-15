@@ -328,6 +328,7 @@ approval and does not prove that the phone has not responded. Use the normal
 nofax notify --title "Build finished" "All tests passed"
 nofax notify --priority 2 --title "Build finished" "All tests passed"
 nofax notify --priority 5 --title "Build failed" "Manual attention needed"
+nofax notify --json --title "Build finished" "All tests passed"
 nofax approve --title "Deploy?" "Release 1.4.0 is ready"
 nofax approve --timeout 90 --title "Deploy?" "Release 1.4.0 is ready"
 nofax approve --allow-refine --title "Review?" "Review the proposed changes"
@@ -340,8 +341,23 @@ For local one-way notifications, `--priority` accepts a single digit from
 priority (4); use 2 for routine updates and reserve 5 for urgent attention.
 Actual alert behavior depends on your ntfy client and device settings.
 See [ntfy message priorities](https://docs.ntfy.sh/publish/#message-priority).
-This option does not apply to approval, choice, refinement or agent hooks,
-and notification delivery never authorizes an action.
+Interactive CLI requests also accept priority as described above; native hooks
+retain their default. Notification delivery never authorizes an action.
+
+For scripts, `nofax notify --json` and `nofax test --json` use the same one-way
+publication path but return a structured receipt instead of the usual text.
+An accepted publication exits 0 and returns `publication: "accepted"`, meaning
+the ntfy endpoint acknowledged the POST, not that a phone received or displayed
+it. Both `notificationDelivery` and `humanApproval` remain `not_tested`, and
+`authorization` is always `none`. A provider rejection known not to have applied
+returns `publication: "not_applied"`; ambiguous transport outcomes return
+`publication: "uncertain"`, and unclassified failures return `"unverified"`.
+These publication failures exit 1 with a bounded error code and no provider
+message, notification contents or capabilities. Do not automatically resend an
+uncertain or unverified publication; check the provider/device first and honor
+any rate limit or cooldown. Argument and configuration errors before publication
+retain the usual stderr diagnostic and exit 1. `test --json` sends a notification;
+it is not an offline check and cannot be combined with other test modes.
 
 For the blocking `approve`, `choice` and `refine` commands, use
 `--timeout SECONDS` (an integer from 5 to 3600) to override the saved
