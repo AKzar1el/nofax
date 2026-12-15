@@ -28,6 +28,21 @@ jobs:
       - run: npm pack --dry-run
       - run: npm run test:package
 
+  windows-package:
+    name: Windows npm package (Node 22)
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm.cmd ci
+      - run: npm.cmd run check
+      # Exercise the actual installed Windows .cmd shim, not just its preview.
+      - run: npm.cmd run test:package
+
   worker:
     name: Cloudflare Worker
     runs-on: ubuntu-latest
