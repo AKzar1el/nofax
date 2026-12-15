@@ -214,9 +214,14 @@ To find an older matching request without retrieving unrelated entries, use
 All filters are optional; kinds are `approval`, `choice` and `refinement`,
 and states are `pending` and `resolved`. To recover a request from a known
 time window, use `--since 2026-09-09T18:00:00Z --before 2026-09-09T20:00:00Z`.
-These bounds use creation time, not decision time, and accept UTC timestamps
+By default these bounds use creation time, and accept UTC timestamps
 with seconds and optional three-digit milliseconds. The lower bound is
 inclusive, the upper bound exclusive, and the limit applies after filtering.
+If you remember when a response was recorded rather than when the request
+was created, use `nofax request-history --time-field resolved --since 2026-09-09T18:00:00Z`.
+This selects only resolved requests, ordered by resolution time (newest first),
+even without time bounds. It cannot be combined with `--status pending`.
+The result is still metadata only; match the recovered ID to the original action.
 Resolved does not mean approved, and an empty history is not proof that no
 notification was sent: blocking `approve`, `choice` and `refine` commands do
 not create durable request records.
@@ -672,8 +677,10 @@ After an interruption, `nofax_list_pending` recovers unresolved request IDs.
 If the request may already have resolved, use `nofax_list_request_history`
 with optional `kind` (approval, choice, refinement), `status` (pending,
 resolved), `since` (inclusive UTC creation time), `before` (exclusive UTC
-creation time) and `limit` (1-100, default 20). The time format and filtering
-semantics match the CLI. The limit applies to matching requests. It reads the same local metadata
+creation time) and `limit` (1-100, default 20). Set `timeField: "resolved"`
+to apply the bounds to resolution time and return only resolved records, ordered
+newest by resolution time; this cannot be combined with `status: "pending"`.
+The time format and filtering semantics match the CLI. The limit applies to matching requests. It reads the same local metadata
 as the CLI's `request-history`, newest first, without contacting ntfy or
 returning decisions, refinement text, or subscription topics. Match the ID
 to the original request before using `nofax_wait_for_response` to obtain

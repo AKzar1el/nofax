@@ -217,6 +217,8 @@ test('packaged CLI entrypoint negotiates MCP over stdio and recovers request IDs
     assert.deepEqual(history.inputSchema.properties.status.enum, ['pending', 'resolved']);
     assert.equal(history.inputSchema.properties.since.type, 'string');
     assert.equal(history.inputSchema.properties.before.type, 'string');
+    assert.deepEqual(history.inputSchema.properties.timeField.enum, ['created', 'resolved']);
+    assert.equal((history.inputSchema.required ?? []).includes('timeField'), false);
     const getRequest = listing.result.tools.find((tool) => tool.name === 'nofax_get_request');
     assert.equal(getRequest.inputSchema.properties.metadataOnly?.type, 'boolean');
     assert.equal(getRequest.inputSchema.required.includes('metadataOnly'), false);
@@ -262,6 +264,10 @@ test('packaged CLI entrypoint negotiates MCP over stdio and recovers request IDs
     assert.deepEqual(unmatched.result.structuredContent, { status: 'ok', requests: [] });
     const windowed = await callHistory(21, { since: earlierTime, before: pendingTime, limit: 1 });
     assert.deepEqual(windowed.result.structuredContent, { status: 'ok', requests: expected.slice(1) });
+    const resolvedWindow = await callHistory(41, { timeField: 'resolved', since: pendingTime, limit: 1 });
+    assert.deepEqual(resolvedWindow.result.structuredContent, { status: 'ok', requests: expected.slice(1) });
+    const conflictingStatus = await callHistory(42, { timeField: 'resolved', status: 'pending' });
+    assert.ok(conflictingStatus.error || conflictingStatus.result?.isError, 'resolved time with pending status must fail');
     const invalidWindow = await callHistory(22, { since: pendingTime, before: earlierTime });
     assert.ok(invalidWindow.error || invalidWindow.result?.isError, 'reversed time window must fail');
     const invalidStatus = await callHistory(9, { status: 'approved' });
