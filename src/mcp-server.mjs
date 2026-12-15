@@ -2,7 +2,7 @@ import { McpServer } from '@modelcontextprotocol/server';
 import { serveStdio } from '@modelcontextprotocol/server/stdio';
 import { readFileSync } from 'node:fs';
 import * as z from 'zod/v4';
-import { createMcpToolHandlers } from './mcp-tools.mjs';
+import { createMcpToolHandlers, McpNotificationPublicationError } from './mcp-tools.mjs';
 
 const PACKAGE_VERSION = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
 
@@ -19,7 +19,7 @@ export const MCP_TOOL_NAMES = Object.freeze([
 
 const SERVER_INSTRUCTIONS = [
   'Nofax is a human-attention and approval bridge.',
-  'One-way nofax_notify calls do not require waiting.',
+  'One-way nofax_notify calls do not require waiting and never grant authority. Do not automatically resend uncertain or unverified publications.',
   'Every nofax_request_* call returns a durable pending requestId and its interaction kind.',
   'If a pending result reports deliveryStatus uncertain, the phone notification may already have arrived. Do not resend the request automatically; recover using that exact requestId.',
   'For any pending request, you MUST call nofax_wait_for_response with that requestId and repeat whenever it returns pending.',
@@ -71,8 +71,16 @@ const PUBLIC_REQUEST_SCHEMA = z.object({
 });
 
 const NOTIFY_OUTPUT_SCHEMA = z.object({
-  status: z.literal('sent').describe('The notification transport call completed successfully; this is never approval.')
-});
+  status: z.enum(['sent', 'failed']).describe('Whether the notification endpoint accepted publication; this is never approval.'),
+  publication: z.enum(['accepted', 'not_applied', 'uncertain', 'unverified']).describe('Endpoint publication outcome, not phone delivery. Do not automatically resend an uncertain or unverified publication.'),
+  notificationDelivery: z.literal('not_tested').describe('Phone receipt or display was not verified.'),
+  humanApproval: z.literal('not_tested').describe('A one-way notification does not request or verify human approval.'),
+  authorization: z.literal('none').describe('No decision authority is granted.'),
+  errorCode: z.string().regex(/^NOFAX_(?:NTFY_PUBLISH_(?:[1-5][0-9]{2}|NETWORK|TIMEOUT)|NOTIFICATION_PUBLICATION_UNVERIFIED)$/).optional().describe('Bounded publication error code, without private provider details.')
+}).refine(value => value.status === 'sent'
+  ? value.publication === 'accepted' && value.errorCode === undefined
+  : value.publication !== 'accepted' && value.errorCode !== undefined
+);
 
 const GET_REQUEST_OUTPUT_SCHEMA = z.object({
   status: z.literal('ok').describe('The durable request was read successfully.'),
@@ -100,7 +108,7 @@ export function buildMcpServer({ handlers = createMcpToolHandlers() } = {}) {
     'nofax_notify',
     {
       title: 'Send Nofax notification',
-      description: 'Send a one-way phone notification with optional priority (1-5, default 4). This tool is informational and does not create a human-response wait. Notification transport success never counts as approval.',
+      description: 'Send a one-way phone notification with optional priority (1-5, default 4). This tool is informational and does not create a human-response wait. Notification transport success never counts as approval or verified phone delivery. Do not automatically resend an uncertain or unverified publication.',
       inputSchema: z.object({
         title: z.string().min(1).max(120).optional().describe('Optional notification title shown to the human; defaults to "Nofax".'),
         message: z.string().min(1).max(2200).describe('Notification body shown to the human.'),
@@ -109,7 +117,14 @@ export function buildMcpServer({ handlers = createMcpToolHandlers() } = {}) {
       outputSchema: NOTIFY_OUTPUT_SCHEMA,
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true }
     },
-    async (args) => result(await handlers.notify(args))
+    async (args) => {
+      try {
+        return result(await handlers.notify(args));
+      } catch (error) {
+        if (!(error instanceof McpNotificationPublicationError)) throw error;
+        return { ...result({ status: 'failed', ...error.receipt }), isError: true };
+      }
+    }
   );
 
   server.registerTool(

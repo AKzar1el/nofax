@@ -35,7 +35,7 @@
   "tools": [
     {
       "name": "nofax_notify",
-      "description": "Send a one-way phone notification with optional priority (1-5, default 4). This tool is informational and does not create a human-response wait. Notification transport success never counts as approval."
+      "description": "Send a one-way phone notification with optional priority (1-5, default 4). This tool is informational and does not create a human-response wait. Notification transport success never counts as approval or verified phone delivery. Do not automatically resend an uncertain or unverified publication."
     },
     {
       "name": "nofax_request_approval",

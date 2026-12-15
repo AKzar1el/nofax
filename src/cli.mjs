@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { isDeepStrictEqual } from 'node:util';
 import { initConfig, isLegacyRepeatedTopic, loadConfig } from './config.mjs';
-import { normalizeOptions, requestApproval, requestChoice, requestRefinement, sendNotification, validateNotificationPriority } from './ntfy.mjs';
+import { normalizeOptions, publishOneWayReceipt, requestApproval, requestChoice, requestRefinement, sendNotification, validateNotificationPriority } from './ntfy.mjs';
 import { listPendingRequests, listRequestHistory, loadRequest, validateRequestHistoryFilters, validateRequestId } from './requests.mjs';
 import { createMcpToolHandlers } from './mcp-tools.mjs';
 import { handleClaudePermissionRequest } from './adapters/claude.mjs';
@@ -300,23 +300,9 @@ async function publishOneWay(deps, input, json, successMessage) {
     deps.stdout.write(`${successMessage}\n`);
     return 0;
   }
-  const receipt = {
-    notificationDelivery: 'not_tested', humanApproval: 'not_tested', authorization: 'none'
-  };
-  try {
-    await deps.sendNotificationImpl(input);
-  } catch (error) {
-    // Never echo provider prose or infer rejection from a missing acknowledgment.
-    const publication = error?.deliveryState === 'not_applied' ? 'not_applied'
-      : error?.deliveryState === 'ambiguous' ? 'uncertain' : 'unverified';
-    const errorCode = typeof error?.message === 'string' &&
-      /^NOFAX_NTFY_PUBLISH_(?:[1-5][0-9]{2}|NETWORK|TIMEOUT)$/.test(error.message)
-      ? error.message : 'NOFAX_NOTIFICATION_PUBLICATION_UNVERIFIED';
-    writeJson(deps.stdout, { publication, ...receipt, errorCode });
-    return 1;
-  }
-  writeJson(deps.stdout, { publication: 'accepted', ...receipt });
-  return 0;
+  const receipt = await publishOneWayReceipt(deps.sendNotificationImpl, input);
+  writeJson(deps.stdout, receipt);
+  return receipt.publication === 'accepted' ? 0 : 1;
 }
 
 async function readCliMessage(flags, positionals, deps) {

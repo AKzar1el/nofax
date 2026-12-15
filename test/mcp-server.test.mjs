@@ -6,7 +6,10 @@ import { buildMcpServer, MCP_TOOL_NAMES } from '../src/mcp-server.mjs';
 import { createMcpToolHandlers } from '../src/mcp-tools.mjs';
 
 const handlers = {
-  notify: async () => ({ status: 'sent' }),
+  notify: async () => ({
+    status: 'sent', publication: 'accepted', notificationDelivery: 'not_tested',
+    humanApproval: 'not_tested', authorization: 'none'
+  }),
   requestApproval: async () => ({ status: 'pending', requestId: 'req_123456789012345678901234', kind: 'approval', mustWait: true, instruction: 'Wait for the human.' }),
   requestChoice: async () => ({ status: 'pending', requestId: 'req_123456789012345678901234', kind: 'choice', mustWait: true, instruction: 'Wait for the human.' }),
   requestRefinement: async () => ({ status: 'pending', requestId: 'req_123456789012345678901234', kind: 'refinement', mustWait: true, instruction: 'Wait for the human.' }),
