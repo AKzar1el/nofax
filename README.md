@@ -125,6 +125,16 @@ Exit code `1` means a case failed. Native client, notification delivery and
 human approval remain `not_tested`, and `authorization` is always `none`.
 Use the native settings checks and explicit phone diagnostics separately.
 
+For scripts that only use durable CLI requests, run `nofax test --cli-recovery`
+to qualify the recovery commands independently of MCP stdio and hook adapters.
+It uses the same disposable fixtures as the CLI stage of `test --offline`,
+checking metadata-only history/status, pending waits, a choice named `allow`,
+and the distinct exit codes for synthetic approval and denial. Exit 0 means
+the CLI recovery check passed; exit 1 means it failed. Native client,
+notification delivery and human approval remain `not_tested`, and authorization
+is always `none`. It never reads real configuration or requests, sends a
+notification, or registers a client. Do not combine this mode with other test modes.
+
 ```bash
 nofax test
 ```
