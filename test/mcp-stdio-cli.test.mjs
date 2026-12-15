@@ -284,6 +284,41 @@ test('packaged CLI entrypoint negotiates MCP over stdio and recovers request IDs
       assert.deepEqual(response.result.structuredContent, { status: 'ok', request });
       assert.deepEqual(response.result.content, [{ type: 'text', text: JSON.stringify(response.result.structuredContent) }]);
     }
+    for (const [id, request, exitCode] of [[50, expected[0], 3], [51, expected[1], 4]]) {
+      const local = (...args) => spawnSync(process.execPath, [cli, ...args], {
+        env: { ...process.env, NOFAX_HOME: isolatedHome }, encoding: 'utf8', windowsHide: true,
+        timeout: 10000
+      });
+      const output = local('request-status', request.requestId, '--handoff');
+      assert.equal(output.status, 0, output.stderr);
+      assert.equal(output.stderr, '');
+      const receipt = JSON.parse(output.stdout);
+      const response = await inspect(id, { requestId: request.requestId, handoff: true, metadataOnly: false });
+      assert.equal(response.result?.isError, undefined);
+      assert.deepEqual(response.result.structuredContent, { status: 'ok', ...receipt });
+      assert.deepEqual(receipt.request, request);
+      const handoff = receipt.handoff;
+      assert.deepEqual(handoff.cli, { command: 'nofax', args: ['request-wait', request.requestId, '--expect-kind', request.kind, '--local-only'] });
+      assert.deepEqual(handoff.mcp, { name: 'nofax_wait_for_response', arguments: {
+        requestId: request.requestId, expectedKind: request.kind, localOnly: true
+      } });
+      assert.equal(handoff.authorization, 'none');
+      assert.match(handoff.instruction, /original request/);
+      assert.doesNotMatch(JSON.stringify(receipt), /private human text|responseTopic|decision\"\s*:/);
+      const recovered = local(...handoff.cli.args);
+      assert.equal(recovered.status, exitCode, recovered.stderr);
+      send({ id: id + 10, method: 'tools/call', params: handoff.mcp });
+      const remote = await receive();
+      assert.equal(remote.id, id + 10);
+      assert.equal(remote.result?.isError, undefined);
+      const cliResult = JSON.parse(recovered.stdout);
+      const mcpResult = remote.result.structuredContent;
+      for (const key of ['requestId', 'kind', 'status', 'decision', 'mustWait']) {
+        assert.equal(cliResult[key], mcpResult[key]);
+      }
+    }
+    const invalidHandoff = await inspect(52, { requestId: resolvedId, handoff: 'true' });
+    assert.ok(invalidHandoff.error || invalidHandoff.result?.isError);
     const legacy = await inspect(32, { requestId: resolvedId });
     assert.deepEqual(legacy.result.structuredContent, { status: 'ok', request: {
       ...expected[1], decision: 'refine', text: 'private human text'
@@ -366,9 +401,17 @@ test('packaged CLI entrypoint negotiates MCP over stdio and recovers request IDs
       [11, pendingId, 'approval', 'allow'],
       [12, resolvedId, 'refinement', 'refine']
     ]) {
-      send({ id, method: 'tools/call', params: {
-        name: 'nofax_wait_for_response', arguments: { requestId, localOnly: true, expectedKind: kind }
-      } });
+      const receipt = await inspect(id + 100, { requestId, handoff: true });
+      const handoff = receipt.result.structuredContent.handoff;
+      assert.equal(handoff.authorization, 'none');
+      assert.equal(receipt.result.structuredContent.request.decision, undefined);
+      assert.equal(receipt.result.structuredContent.request.text, undefined);
+      const local = spawnSync(process.execPath, [cli, ...handoff.cli.args], {
+        env: { ...process.env, NOFAX_HOME: isolatedHome }, encoding: 'utf8', windowsHide: true,
+        timeout: 10000
+      });
+      assert.equal(local.status, kind === 'approval' ? 0 : 4, local.stderr);
+      send({ id, method: 'tools/call', params: handoff.mcp });
       const response = await receive();
       assert.equal(response.id, id);
       assert.equal(response.result?.isError, undefined);
@@ -377,6 +420,7 @@ test('packaged CLI entrypoint negotiates MCP over stdio and recovers request IDs
       assert.equal(result.requestId, requestId);
       assert.equal(result.kind, kind);
       assert.equal(result.decision, decision);
+      assert.equal(JSON.parse(local.stdout).decision, decision);
       assert.equal('responseTopic' in result, false);
       if (kind === 'choice') assert.match(result.instruction, /Human choice received/);
       assert.deepEqual(response.result.content, [{ type: 'text', text: JSON.stringify(result) }]);

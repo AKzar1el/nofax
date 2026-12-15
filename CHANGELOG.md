@@ -6,6 +6,8 @@ All notable changes to Nofax will be documented here.
 
 ### Added
 
+- Local `request-status --handoff` and MCP `nofax_get_request` with `handoff: true` return the same metadata-only recovery receipt with guarded offline CLI and MCP call arguments. The receipt grants no authority, never returns decisions or transport secrets, and does not change request state or contact ntfy.
+
 - Local `nofax mcp-config claude-desktop` previews and checks manual stdio registration, including installed npm launchers and redacted mismatch explanations. It does not install an extension, change client configuration, establish a native connection, or grant authorization.
 
 - Local CLI `request-history --time-field resolved` and local MCP history `timeField: "resolved"` recover older requests by the time they were answered, with optional UTC bounds and newest-resolution ordering. The metadata-only view grants no approval and does not change request state or contact ntfy.

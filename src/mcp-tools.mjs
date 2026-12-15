@@ -106,6 +106,15 @@ function requestMetadata(request) {
   return result;
 }
 
+export function requestHandoff({ requestId, kind }) {
+  return {
+    authorization: 'none',
+    cli: { command: 'nofax', args: ['request-wait', requestId, '--expect-kind', kind, '--local-only'] },
+    mcp: { name: 'nofax_wait_for_response', arguments: { requestId, expectedKind: kind, localOnly: true } },
+    instruction: 'Match this ID and kind to the original request in the same local Nofax home before using either recovery call. This receipt is not a decision, even for resolved status. Pending is never approval. Collect a phone response separately if needed; do not resend the original request automatically.'
+  };
+}
+
 function publicRequest(request) {
   const result = requestMetadata(request);
   if (request.status === 'resolved') {
@@ -383,9 +392,11 @@ export function createMcpToolHandlers(overrides = {}) {
       return withKind(pendingResult(request.requestId), request);
     },
 
-    async getRequest({ requestId, metadataOnly = false }) {
+    async getRequest({ requestId, metadataOnly = false, handoff = false }) {
       if (typeof metadataOnly !== 'boolean') throw new Error('NOFAX_REQUEST_METADATA_MODE_INVALID');
+      if (typeof handoff !== 'boolean') throw new Error('NOFAX_REQUEST_HANDOFF_MODE_INVALID');
       const request = await deps.loadRequestImpl({ home: deps.home, env: deps.env, requestId });
+      if (handoff) return { status: 'ok', request: requestMetadata(request), handoff: requestHandoff(request) };
       return { status: 'ok', request: metadataOnly ? requestMetadata(request) : publicRequest(request) };
     },
 

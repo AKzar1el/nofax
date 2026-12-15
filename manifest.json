@@ -55,7 +55,7 @@
     },
     {
       "name": "nofax_get_request",
-      "description": "Inspect metadata and terminal state for one known durable requestId without waiting. Use metadataOnly true to omit decisions and refinement text. A resolved status alone is never approval. Use nofax_wait_for_response when the caller must wait for a human decision, nofax_list_pending for unresolved IDs, or nofax_list_request_history to recover recent IDs after interruption. Secret response topics are never returned."
+      "description": "Inspect metadata and terminal state for one known durable requestId without waiting. Use metadataOnly true to omit decisions and refinement text, or handoff true for metadata-only guarded offline recovery arguments. A resolved status alone is never approval. Use nofax_wait_for_response when the caller must wait for a human decision, nofax_list_pending for unresolved IDs, or nofax_list_request_history to recover recent IDs after interruption. Secret response topics are never returned."
     },
     {
       "name": "nofax_list_pending",
