@@ -634,6 +634,14 @@ for a routine notification or `{"message":"Urgent review","priority":5}` for
 an approval request. The default is 4. Urgency never changes decision authority.
 The remote Worker notification interface is unchanged.
 
+Local `nofax_notify` returns the same publication receipt fields as
+`nofax notify --json`, retaining `status: "sent"` for endpoint acceptance.
+It never verifies phone delivery or grants authorization. Publication failures
+return `status: "failed"` as an MCP tool error, with a bounded `errorCode` and
+`publication` of `not_applied`, `uncertain`, or `unverified`. Do not automatically
+resend uncertain or unverified publications; check the provider/device first.
+The receipt contains no notification contents, private topics, or capabilities.
+
 Interactive requests return a durable request ID. `nofax_wait_for_response` performs a bounded wait; callers must repeat the wait while the request remains pending rather than infer approval.
 
 Each local MCP creation receipt and wait result includes the original request

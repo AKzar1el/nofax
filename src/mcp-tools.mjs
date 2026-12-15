@@ -3,6 +3,7 @@ import {
   createRemoteRequest,
   normalizeOptions,
   pollRemoteResponse,
+  publishOneWayReceipt,
   sendNotification,
   sendResponseConfirmation,
   validateNotificationPriority
@@ -19,6 +20,15 @@ import {
 
 const MAX_WAIT_SECONDS = 240;
 const DEFAULT_WAIT_SECONDS = 240;
+
+export class McpNotificationPublicationError extends Error {
+  constructor(receipt) {
+    super(receipt.errorCode);
+    this.receipt = receipt;
+    if (receipt.publication === 'not_applied') this.deliveryState = 'not_applied';
+    if (receipt.publication === 'uncertain') this.deliveryState = 'ambiguous';
+  }
+}
 
 export const WAIT_REQUIRED = (requestId, expectedKind) =>
   `WAIT REQUIRED: human response for ${requestId} is still pending. Do not continue, infer approval, or complete the guarded action. Call nofax_wait_for_response with requestId "${requestId}"${expectedKind === undefined ? '' : ` and expectedKind "${expectedKind}"`} and repeat whenever it returns pending until a terminal response is returned.`;
@@ -216,13 +226,14 @@ export function createMcpToolHandlers(overrides = {}) {
     async notify({ title = 'Nofax', message, priority }) {
       if (priority !== undefined) validateNotificationPriority(priority);
       const current = await config();
-      await deps.sendNotificationImpl({
+      const receipt = await publishOneWayReceipt(deps.sendNotificationImpl, {
         config: current,
         title: validateText(title, 'TITLE', 120),
         message: validateText(message, 'MESSAGE'),
         ...(priority === undefined ? {} : { priority })
       });
-      return { status: 'sent' };
+      if (receipt.publication !== 'accepted') throw new McpNotificationPublicationError(receipt);
+      return { status: 'sent', ...receipt };
     },
 
     async requestApproval({ title = 'Nofax approval', message, allowRefine = false, priority }) {

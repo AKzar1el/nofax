@@ -1137,7 +1137,10 @@ test('notify is one-way and does not create a wait contract', async (t) => {
   let sent = 0;
   const handlers = makeHandlers({ home, onNotify: () => { sent += 1; } });
   const result = await handlers.notify({ title: 'Build', message: 'Done' });
-  assert.deepEqual(result, { status: 'sent' });
+  assert.deepEqual(result, {
+    status: 'sent', publication: 'accepted', notificationDelivery: 'not_tested',
+    humanApproval: 'not_tested', authorization: 'none'
+  });
   assert.equal(sent, 1);
 });
 

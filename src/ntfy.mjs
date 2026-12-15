@@ -253,6 +253,24 @@ function publishError(message, deliveryState) {
   return error;
 }
 
+export async function publishOneWayReceipt(send, input) {
+  const receipt = {
+    notificationDelivery: 'not_tested', humanApproval: 'not_tested', authorization: 'none'
+  };
+  try {
+    await send(input);
+  } catch (error) {
+    // Never echo provider prose or infer rejection from a missing acknowledgment.
+    const publication = error?.deliveryState === 'not_applied' ? 'not_applied'
+      : error?.deliveryState === 'ambiguous' ? 'uncertain' : 'unverified';
+    const errorCode = typeof error?.message === 'string' &&
+      /^NOFAX_NTFY_PUBLISH_(?:[1-5][0-9]{2}|NETWORK|TIMEOUT)$/.test(error.message)
+      ? error.message : 'NOFAX_NOTIFICATION_PUBLICATION_UNVERIFIED';
+    return { publication, ...receipt, errorCode };
+  }
+  return { publication: 'accepted', ...receipt };
+}
+
 function validateTimeoutMs(value, errorCode) {
   // Node timers clamp nonpositive, fractional and overflowing delays; do not
   // publish an approval that could then immediately time out.

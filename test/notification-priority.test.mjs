@@ -132,7 +132,10 @@ test('local MCP one-way notification priority is forwarded and never creates app
   const f = fixture();
   const handlers = createMcpToolHandlers(f.deps);
   for (const [input, expected] of [[{}, 4], [{ priority: 2 }, 2], [{ priority: 5 }, 5]]) {
-    assert.deepEqual(await handlers.notify({ message: 'Build update', ...input }), { status: 'sent' });
+    assert.deepEqual(await handlers.notify({ message: 'Build update', ...input }), {
+      status: 'sent', publication: 'accepted', notificationDelivery: 'not_tested',
+      humanApproval: 'not_tested', authorization: 'none'
+    });
     assert.equal(f.payloads.at(-1).priority, expected);
     assert.equal(f.payloads.at(-1).actions, undefined);
   }
@@ -142,6 +145,44 @@ test('local MCP one-way notification priority is forwarded and never creates app
   }
   assert.equal(f.configReads(), before);
   assert.equal(f.payloads.length, 3);
+});
+
+test('local MCP publication errors expose the CLI receipt semantics as MCP errors', async () => {
+  for (const [status, publication, errorCode] of [
+    [429, 'not_applied', 'NOFAX_NTFY_PUBLISH_429'],
+    [503, 'uncertain', 'NOFAX_NTFY_PUBLISH_503'],
+    [null, 'uncertain', 'NOFAX_NTFY_PUBLISH_NETWORK'],
+    ['unknown', 'unverified', 'NOFAX_NOTIFICATION_PUBLICATION_UNVERIFIED']
+  ]) {
+    const f = fixture();
+    let attempts = 0;
+    const handlers = createMcpToolHandlers({ ...f.deps,
+      sendNotificationImpl: input => {
+        attempts++;
+        if (status === 'unknown') throw new Error('SYNTHETIC_PRIVATE_MARKER');
+        return sendNotification({ ...input, authToken: undefined, fetchImpl: async () => {
+          if (status === null) throw new Error('SYNTHETIC_PRIVATE_MARKER');
+          return new Response('SYNTHETIC_PRIVATE_MARKER', { status });
+        } });
+      }
+    });
+    const server = buildMcpServer({ handlers });
+    try {
+      const tool = server._registeredTools.nofax_notify;
+      const response = await tool.handler({ message: 'Synthetic update' });
+      assert.equal(response.isError, true);
+      assert.deepEqual(response.structuredContent, {
+        status: 'failed', publication, notificationDelivery: 'not_tested',
+        humanApproval: 'not_tested', authorization: 'none', errorCode
+      });
+      assert.deepEqual(JSON.parse(response.content[0].text), response.structuredContent);
+      assert.doesNotMatch(JSON.stringify(response), /SYNTHETIC_PRIVATE_MARKER/);
+      assert.equal(tool.outputSchema.safeParse(response.structuredContent).success, true);
+      assert.equal(attempts, 1);
+    } finally {
+      await server.close();
+    }
+  }
 });
 
 test('local MCP advertises an optional bounded integer priority on notification and request tools', async () => {
