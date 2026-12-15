@@ -100,6 +100,44 @@ test('one-way CLI JSON receipts classify provider rejection and uncertainty with
   }
 });
 
+test('local CLI and MCP receipts identify authenticated setup rejection before any publication', async () => {
+  for (const [server, authToken, errorCode] of [
+    ['https://ntfy.sh', '', 'NOFAX_NTFY_AUTH_TOKEN_INVALID'],
+    ['https://ntfy.sh', 'SYNTHETIC PRIVATE MARKER', 'NOFAX_NTFY_AUTH_TOKEN_INVALID'],
+    ['http://127.0.0.1:3456', 'synthetic_test_token', 'NOFAX_NTFY_AUTH_REQUIRES_HTTPS']
+  ]) {
+    const expected = {
+      publication: 'not_applied', notificationDelivery: 'not_tested',
+      humanApproval: 'not_tested', authorization: 'none', errorCode
+    };
+    let attempts = 0;
+    const overrides = {
+      loadConfigImpl: async () => ({ ...config, server }),
+      sendNotificationImpl: input => sendNotification({ ...input, authToken,
+        fetchImpl: async () => { attempts++; throw new Error('unexpected publication'); }
+      })
+    };
+    for (const args of [['notify', '--json', 'Synthetic update'], ['test', '--json']]) {
+      const f = fixture();
+      assert.equal(await runCli(args, { ...f.deps, ...overrides }), 1);
+      assert.deepEqual(JSON.parse(f.stdout.read()), expected);
+      assert.equal(f.stderr.read(), '');
+    }
+    const mcp = buildMcpServer({ handlers: createMcpToolHandlers(overrides) });
+    try {
+      const tool = mcp._registeredTools.nofax_notify;
+      const result = await tool.handler({ message: 'Synthetic update' });
+      assert.equal(result.isError, true);
+      assert.deepEqual(result.structuredContent, { status: 'failed', ...expected });
+      assert.deepEqual(JSON.parse(result.content[0].text), result.structuredContent);
+      assert.equal(tool.outputSchema.safeParse(result.structuredContent).success, true);
+    } finally {
+      await mcp.close();
+    }
+    assert.equal(attempts, 0);
+  }
+});
+
 test('JSON receipt flags reject duplicates, unrelated commands and competing test modes before side effects', async () => {
   for (const args of [
     ['notify', '--json', '--json', 'Update'], ['test', '--json', '--json'],

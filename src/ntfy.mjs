@@ -17,6 +17,9 @@ const RGI_EMOJI_TAG_FLAGS = new Set(['gbeng', 'gbsct', 'gbwls']);
 // ntfy rejects invalid, unauthorized, oversized, and rate-limited requests
 // before accepting the message. These must not leave orphan approvals.
 const NOT_APPLIED_PUBLISH_STATUSES = new Set([400, 401, 403, 413, 429]);
+const AUTH_PREFLIGHT_ERRORS = new Set([
+  'NOFAX_NTFY_AUTH_TOKEN_INVALID', 'NOFAX_NTFY_AUTH_SERVER_INVALID', 'NOFAX_NTFY_AUTH_REQUIRES_HTTPS'
+]);
 
 function visibleNotificationText(value) {
   // Never let untrusted notification text visually alter its own display.
@@ -263,8 +266,9 @@ export async function publishOneWayReceipt(send, input) {
     // Never echo provider prose or infer rejection from a missing acknowledgment.
     const publication = error?.deliveryState === 'not_applied' ? 'not_applied'
       : error?.deliveryState === 'ambiguous' ? 'uncertain' : 'unverified';
-    const errorCode = typeof error?.message === 'string' &&
-      /^NOFAX_NTFY_PUBLISH_(?:[1-5][0-9]{2}|NETWORK|TIMEOUT)$/.test(error.message)
+    const errorCode = (typeof error?.message === 'string' &&
+      /^NOFAX_NTFY_PUBLISH_(?:[1-5][0-9]{2}|NETWORK|TIMEOUT)$/.test(error.message)) ||
+      (publication === 'not_applied' && AUTH_PREFLIGHT_ERRORS.has(error?.message))
       ? error.message : 'NOFAX_NOTIFICATION_PUBLICATION_UNVERIFIED';
     return { publication, ...receipt, errorCode };
   }
@@ -285,16 +289,16 @@ function publishAuthorization(server, token) {
   if (token === undefined) return null;
   if (typeof token !== 'string' || token.length < 8 || token.length > 1024 ||
       !/^[A-Za-z0-9_./+~=-]+$/.test(token)) {
-    throw new Error('NOFAX_NTFY_AUTH_TOKEN_INVALID');
+    throw publishError('NOFAX_NTFY_AUTH_TOKEN_INVALID', 'not_applied');
   }
   let url;
   try {
     url = new URL(server);
   } catch {
-    throw new Error('NOFAX_NTFY_AUTH_SERVER_INVALID');
+    throw publishError('NOFAX_NTFY_AUTH_SERVER_INVALID', 'not_applied');
   }
   if (url.protocol !== 'https:' || url.username || url.password) {
-    throw new Error('NOFAX_NTFY_AUTH_REQUIRES_HTTPS');
+    throw publishError('NOFAX_NTFY_AUTH_REQUIRES_HTTPS', 'not_applied');
   }
   return `Bearer ${token}`;
 }
@@ -308,8 +312,7 @@ export function inspectPublishAuthorization(server, token) {
     const code = error?.message;
     return {
       status: 'invalid',
-      errorCode: ['NOFAX_NTFY_AUTH_TOKEN_INVALID', 'NOFAX_NTFY_AUTH_SERVER_INVALID',
-        'NOFAX_NTFY_AUTH_REQUIRES_HTTPS'].includes(code) ? code : 'NOFAX_NTFY_AUTH_UNAVAILABLE'
+      errorCode: AUTH_PREFLIGHT_ERRORS.has(code) ? code : 'NOFAX_NTFY_AUTH_UNAVAILABLE'
     };
   }
 }
