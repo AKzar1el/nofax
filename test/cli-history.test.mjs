@@ -75,6 +75,37 @@ test('request-history discovers recent pending and resolved IDs without exposing
   assert.deepEqual(await readdir(home), ['requests']);
 });
 
+test('resolution-time history finds an older request answered recently without granting authority', async (t) => {
+  const { home, requests } = await fixture(t);
+  const older = { requestId: 'nfx_dddddddddddddddddddddddd', kind: 'approval',
+    createdAt: '2026-09-09T17:00:00.000Z' };
+  await savePendingRequest({ home, request: { ...older, version: 1, status: 'pending',
+    allowed: ['allow', 'deny'], responseTopic: 'nofax_r_abcdefghijklmnopqrstuvwxyz123456' } });
+  await resolveRequest({ home, requestId: older.requestId, response: { decision: 'deny' },
+    resolvedAt: '2026-09-09T21:00:00.000Z' });
+  const directory = join(home, 'requests');
+  const snapshot = async () => Promise.all((await readdir(directory)).sort().map(async (name) =>
+    [name, await readFile(join(directory, name), 'utf8')]));
+  const before = await snapshot();
+  const expected = { ...older, status: 'resolved', resolvedAt: '2026-09-09T21:00:00.000Z' };
+  const window = { timeField: 'resolved', since: '2026-09-09T19:01:00Z', before: '2026-09-09T22:00:00Z' };
+  assert.deepEqual(await listRequestHistory({ home, timeField: 'resolved', limit: 1 }), [expected]);
+  assert.deepEqual(await listRequestHistory({ home, timeField: 'created' }), await listRequestHistory({ home }));
+  assert.deepEqual(await listRequestHistory({ home, timeField: 'resolved', kind: 'choice' }), []);
+  assert.match((await invoke(home, '--help')).stdout, /--time-field created\|resolved/);
+  const result = await invoke(home, 'request-history', '--time-field', 'resolved', '--since', window.since,
+    '--before', window.before, '--limit', '1');
+  assert.deepEqual(JSON.parse(result.stdout), { requests: [expected] });
+  assert.equal(result.stderr, '');
+  const all = await listRequestHistory({ home, ...window });
+  assert.deepEqual(all.map(r => r.requestId), [older.requestId, requests[1].requestId]);
+  assert.deepEqual(await listRequestHistory({ home, timeField: 'resolved', before: expected.resolvedAt }),
+    (await listRequestHistory({ home, timeField: 'resolved' })).slice(1));
+  assert.deepEqual(await listPendingRequests({ home, timeField: 'resolved' }).then(records => records.map(r => r.requestId)),
+    [requests[2].requestId]);
+  assert.deepEqual(await snapshot(), before);
+});
+
 test('request-history validates corrupt terminal-only records even outside the output limit', async (t) => {
   const { home, requests } = await fixture(t);
   await writeFile(join(home, 'requests', requests[1].requestId + '.terminal.json'), '{invalid');
@@ -117,4 +148,13 @@ test('request-history rejects invalid limits before storage and returns empty fo
     assert.equal(touched, false);
   }
   await assert.rejects(listRequestHistory({ home, since: 'not-a-time' }), /NOFAX_REQUEST_HISTORY_TIME_INVALID/);
+  for (const args of [['--time-field', 'unknown'], ['--time-field', 'resolved', '--status', 'pending'],
+    ['--time-field', 'created', '--time-field', 'resolved']]) {
+    let touched = false;
+    assert.equal(await runCli(['request-history', ...args], {
+      stdout: { write: () => assert.fail('Unexpected output') }, stderr: { write: () => {} },
+      listRequestHistoryImpl: async () => { touched = true; return []; }
+    }), 1);
+    assert.equal(touched, false);
+  }
 });

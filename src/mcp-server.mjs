@@ -238,11 +238,12 @@ export function buildMcpServer({ handlers = createMcpToolHandlers() } = {}) {
       title: 'List recent local Nofax requests',
       description: 'Recover recent pending and resolved local durable request IDs after interruption, without exposing decisions, refinement text, or secret response topics. A resolved status is never approval. Match the ID to the original request before calling nofax_wait_for_response; never reuse an old decision for a different action.',
       inputSchema: z.object({
-        limit: z.number().int().min(1).max(100).optional().describe('Maximum matching requests to return, ordered by creation time newest first; defaults to 20.'),
+        limit: z.number().int().min(1).max(100).optional().describe('Maximum matching requests to return, ordered by the selected time field newest first; defaults to 20.'),
         kind: z.enum(['approval', 'choice', 'refinement']).optional().describe('Filter by the original interaction kind before applying the limit.'),
         status: z.enum(['pending', 'resolved']).optional().describe('Filter by durable request state before applying the limit. Resolved does not imply approval.'),
-        since: z.string().max(24).optional().describe('Inclusive creation-time lower bound in UTC (YYYY-MM-DDTHH:mm:ss[.sss]Z), before applying the limit.'),
-        before: z.string().max(24).optional().describe('Exclusive creation-time upper bound in UTC (YYYY-MM-DDTHH:mm:ss[.sss]Z), before applying the limit.')
+        since: z.string().max(24).optional().describe('Inclusive lower bound on the selected time field in UTC (YYYY-MM-DDTHH:mm:ss[.sss]Z), before applying the limit.'),
+        before: z.string().max(24).optional().describe('Exclusive upper bound on the selected time field in UTC (YYYY-MM-DDTHH:mm:ss[.sss]Z), before applying the limit.'),
+        timeField: z.enum(['created', 'resolved']).optional().describe('Defaults to created. Choose resolved to find terminal records by response time, newest first; incompatible with pending status. Resolved never implies approval.')
       }),
       outputSchema: LIST_REQUEST_HISTORY_OUTPUT_SCHEMA,
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false }
