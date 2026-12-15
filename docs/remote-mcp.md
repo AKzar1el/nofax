@@ -64,6 +64,16 @@ Omitting it preserves the default of 4. Use 2 for routine updates and reserve
 5 for urgent attention. Invalid priorities are rejected before publication.
 Actual alert behavior depends on your ntfy client and device settings.
 
+The remote MCP response retains `status: "sent"` when the endpoint accepts
+publication and reports `publication: "accepted"`. It never verifies phone
+delivery or human approval, and always reports `authorization: "none"`.
+Publication failures return an MCP tool error with `status: "failed"`, a
+bounded `errorCode`, and a `publication` outcome of `not_applied`, `uncertain`,
+or `unverified`. Anonymous-provider diagnostics may also include numeric
+`providerCode` and `retryAfterSeconds`; honor provider cooldowns. Do not
+automatically resend uncertain or unverified publications. No notification
+contents or callback capabilities are included in the receipt.
+
 ### `nofax_get_request`
 
 Input:

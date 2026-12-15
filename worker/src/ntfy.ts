@@ -8,6 +8,26 @@ const MAX_NTFY_MESSAGE_BYTES = 4_096;
 const MAX_TIMEOUT_MS = 2_147_483_647;
 const notificationSegmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 const RGI_EMOJI_TAG_FLAGS = new Set(["gbeng", "gbsct", "gbwls"]);
+const NOT_APPLIED_STATUSES = new Set([400, 401, 403, 413, 429]);
+
+export class NtfyPublicationError extends Error {
+  constructor(
+    readonly errorCode: string,
+    readonly publication: "not_applied" | "uncertain",
+    readonly providerCode?: number,
+    readonly retryAfterSeconds?: number
+  ) {
+    const parts = [
+      ...(providerCode === undefined ? [] : [`code=${providerCode}`]),
+      ...(retryAfterSeconds === undefined ? [] : [`retry_after=${retryAfterSeconds}`])
+    ];
+    super(parts.length ? `${errorCode}: ${parts.join(" ")}` : errorCode);
+  }
+}
+
+function uncertainPublication(reason: "NETWORK" | "TIMEOUT") {
+  return new NtfyPublicationError(`NOFAX_NTFY_PUBLISH_${reason}`, "uncertain");
+}
 
 function hasRepeatedTopicPattern(topic: string): boolean {
   // Even eight distinct characters can form a short, guessable repeating topic.
@@ -178,9 +198,13 @@ async function readBoundedText(response: Response, signal?: AbortSignal): Promis
   return new TextDecoder().decode(bytes);
 }
 
-async function publishError(response: Response, authenticated = false, signal?: AbortSignal): Promise<Error> {
+async function publishError(response: Response, authenticated = false, signal?: AbortSignal): Promise<NtfyPublicationError> {
+  if (!Number.isInteger(response.status) || response.status < 100 || response.status > 599) {
+    return uncertainPublication("NETWORK");
+  }
   const prefix = `NOFAX_NTFY_PUBLISH_${response.status}`;
-  const parts: string[] = [];
+  let providerCode: number | undefined;
+  let retryAfterSeconds: number | undefined;
 
   // An ntfy topic is itself an access capability. Even without a bearer token,
   // upstream errors, headers and transport exceptions can echo it or the payload.
@@ -192,7 +216,7 @@ async function publishError(response: Response, authenticated = false, signal?: 
         const parsed = JSON.parse(body) as { code?: unknown };
         const code = parsed?.code;
         if (typeof code === "number" && Number.isSafeInteger(code) && code >= 100 && code <= 999_999) {
-          parts.push(`code=${code}`);
+          providerCode = code;
         }
       }
     } catch {
@@ -201,11 +225,11 @@ async function publishError(response: Response, authenticated = false, signal?: 
     const retryAfter = response.headers.get("retry-after");
     if (retryAfter && /^\d{1,5}$/.test(retryAfter)) {
       const seconds = Number(retryAfter);
-      if (seconds <= 86_400) parts.push(`retry_after=${seconds}`);
+      if (seconds <= 86_400) retryAfterSeconds = seconds;
     }
   }
 
-  return new Error(parts.length ? `${prefix}: ${parts.join(" ")}` : prefix);
+  return new NtfyPublicationError(prefix, NOT_APPLIED_STATUSES.has(response.status) ? "not_applied" : "uncertain", providerCode, retryAfterSeconds);
 }
 
 function releaseResponseBody(response: Response): void {
@@ -269,7 +293,7 @@ export async function publishNotification({
     timeoutId = setTimeout(() => {
       timedOut = true;
       controller.abort();
-      reject(new Error("NOFAX_NTFY_PUBLISH_TIMEOUT"));
+      reject(uncertainPublication("TIMEOUT"));
     }, timeoutMs);
   });
 
@@ -288,15 +312,15 @@ export async function publishNotification({
         body
       });
     } catch {
-      if (expired()) throw new Error("NOFAX_NTFY_PUBLISH_TIMEOUT");
-      throw new Error("NOFAX_NTFY_PUBLISH_NETWORK");
+      if (expired()) throw uncertainPublication("TIMEOUT");
+      throw uncertainPublication("NETWORK");
     }
 
     // Promise continuations can outrun an overdue timer. Never inspect a late
     // provider response or report its status as a timely delivery.
     if (expired()) {
       releaseResponseBody(response);
-      throw new Error("NOFAX_NTFY_PUBLISH_TIMEOUT");
+      throw uncertainPublication("TIMEOUT");
     }
     if (!response.ok) {
       try {
@@ -310,12 +334,12 @@ export async function publishNotification({
 
   try {
     await Promise.race([publish(), deadline]);
-    if (expired()) throw new Error("NOFAX_NTFY_PUBLISH_TIMEOUT");
+    if (expired()) throw uncertainPublication("TIMEOUT");
   } catch (error) {
     // Reading provider diagnostics can also finish after the deadline.
     if (expired()) {
       controller.abort();
-      throw new Error("NOFAX_NTFY_PUBLISH_TIMEOUT");
+      throw uncertainPublication("TIMEOUT");
     }
     throw error;
   } finally {

@@ -69,7 +69,7 @@ describe("remote MCP tool handlers", () => {
     });
 
     await expect(handlers.notify({ title: "Priority alert", message: "Action required" }))
-      .resolves.toEqual({ status: "sent" });
+      .resolves.toEqual({ status: "sent", publication: "accepted", notificationDelivery: "not_tested", humanApproval: "not_tested", authorization: "none" });
     expect(published).toEqual({ title: "Priority alert", message: "Action required" });
     expect(storeCalls).toBe(0);
   });
@@ -103,6 +103,28 @@ describe("remote MCP tool handlers", () => {
     expect(JSON.stringify(result)).not.toMatch(/callbackHash|allowed|message|title/);
   });
 
+  it("keeps unexpected publication errors opaque and preserves safe preflight diagnostics", async () => {
+    let error = new Error("synthetic private detail");
+    let calls = 0;
+    const handlers = createRemoteToolHandlers(env(), "https://nofax.example", {
+      storeImpl: {
+        async getRequest() { throw new Error("unexpected read"); },
+        async listPending() { throw new Error("unexpected read"); }
+      },
+      publishNotificationImpl: async () => { calls += 1; throw error; }
+    });
+    await expect(handlers.notify({ message: "Synthetic update" })).rejects.toMatchObject({
+      message: "NOFAX_NOTIFICATION_PUBLICATION_UNVERIFIED",
+      receipt: {
+        status: "failed", publication: "unverified", errorCode: "NOFAX_NOTIFICATION_PUBLICATION_UNVERIFIED",
+        notificationDelivery: "not_tested", humanApproval: "not_tested", authorization: "none"
+      }
+    });
+    error = new Error("NOFAX_NTFY_TOPIC_INVALID");
+    await expect(handlers.notify({ message: "Synthetic update" })).rejects.toThrow(/^NOFAX_NTFY_TOPIC_INVALID$/);
+    expect(calls).toBe(2);
+  });
+
   it("forwards valid urgency and rejects invalid input before publishing or inspecting state", async () => {
     const priorities: Array<number | undefined> = [];
     let storeCalls = 0;
@@ -115,7 +137,7 @@ describe("remote MCP tool handlers", () => {
     });
     for (const priority of [undefined, 1, 2, 3, 4, 5]) {
       await expect(handlers.notify({ message: "Build update", priority }))
-        .resolves.toEqual({ status: "sent" });
+        .resolves.toEqual({ status: "sent", publication: "accepted", notificationDelivery: "not_tested", humanApproval: "not_tested", authorization: "none" });
     }
     expect(priorities).toEqual([undefined, 1, 2, 3, 4, 5]);
     for (const priority of [0, 6, 2.5, "2", null, NaN, Infinity]) {
