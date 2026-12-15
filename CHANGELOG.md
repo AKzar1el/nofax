@@ -6,6 +6,8 @@ All notable changes to Nofax will be documented here.
 
 ### Added
 
+- `nofax doctor --publish-auth` checks the intended local process's publishing token format and HTTPS requirement offline, without exposing credentials or claiming server authentication, notification delivery, or human approval. The default configuration-only doctor remains unchanged.
+
 - Remote MCP `nofax_notify` now returns a non-authorizing publication receipt matching the local interfaces, with bounded anonymous-provider quota diagnostics and explicit uncertain outcomes. Remote mode remains one-way notification plus read-only inspection.
 
 - Local MCP `nofax_notify` exposes the same secret-free publication receipt as the CLI, preserving `status: sent` on endpoint acceptance and MCP tool-error semantics on failure. Phone delivery and authorization remain unverified and none, respectively.
