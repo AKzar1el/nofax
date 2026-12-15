@@ -46,6 +46,74 @@ test('CLI forwards explicit one-way urgency to the ntfy payload and preserves th
   }
 });
 
+test('one-way CLI JSON receipts distinguish acceptance from phone delivery and approval', async () => {
+  for (const args of [['notify', '--json', '--priority', '5', 'Synthetic update'], ['test', '--json']]) {
+    const f = fixture();
+    assert.equal(await runCli(args, f.deps), 0);
+    assert.deepEqual(JSON.parse(f.stdout.read()), {
+      publication: 'accepted', notificationDelivery: 'not_tested',
+      humanApproval: 'not_tested', authorization: 'none'
+    });
+    assert.equal(f.stderr.read(), '');
+    assert.equal(f.payloads.length, 1);
+    assert.equal(f.payloads[0].actions, undefined);
+    assert.equal(f.configReads(), 1);
+  }
+});
+
+test('one-way CLI JSON receipts classify provider rejection and uncertainty without retry or private prose', async () => {
+  for (const args of [['notify', '--json', 'Synthetic update'], ['test', '--json']]) {
+    for (const [status, publication, errorCode] of [
+      [429, 'not_applied', 'NOFAX_NTFY_PUBLISH_429'],
+      [503, 'uncertain', 'NOFAX_NTFY_PUBLISH_503'],
+      [null, 'uncertain', 'NOFAX_NTFY_PUBLISH_NETWORK']
+    ]) {
+      const f = fixture();
+      let attempts = 0;
+      const code = await runCli(args, { ...f.deps,
+        sendNotificationImpl: input => sendNotification({ ...input, authToken: undefined,
+          fetchImpl: async () => {
+            attempts++;
+            if (status === null) throw new Error('SYNTHETIC_PRIVATE_MARKER');
+            return new Response('SYNTHETIC_PRIVATE_MARKER', { status });
+          }
+        })
+      });
+      assert.equal(code, 1);
+      assert.deepEqual(JSON.parse(f.stdout.read()), {
+        publication, notificationDelivery: 'not_tested', humanApproval: 'not_tested',
+        authorization: 'none', errorCode
+      });
+      assert.equal(attempts, 1);
+      assert.equal(f.stderr.read(), '');
+      assert.doesNotMatch(f.stdout.read(), /SYNTHETIC_PRIVATE_MARKER/);
+    }
+    const f = fixture();
+    assert.equal(await runCli(args, { ...f.deps,
+      sendNotificationImpl: async () => { throw new Error('SYNTHETIC_PRIVATE_MARKER'); }
+    }), 1);
+    assert.deepEqual(JSON.parse(f.stdout.read()), {
+      publication: 'unverified', notificationDelivery: 'not_tested', humanApproval: 'not_tested',
+      authorization: 'none', errorCode: 'NOFAX_NOTIFICATION_PUBLICATION_UNVERIFIED'
+    });
+    assert.equal(f.stderr.read(), '');
+  }
+});
+
+test('JSON receipt flags reject duplicates, unrelated commands and competing test modes before side effects', async () => {
+  for (const args of [
+    ['notify', '--json', '--json', 'Update'], ['test', '--json', '--json'],
+    ['test', '--json', '--offline'], ['test', '--json', '--round-trip'],
+    ['approve', '--json', 'Review'], ['notify', '--json', '--priority', '6', 'Update']
+  ]) {
+    const f = fixture();
+    assert.equal(await runCli(args, f.deps), 1);
+    assert.equal(f.configReads(), 0);
+    assert.equal(f.payloads.length, 0);
+    assert.equal(f.stdout.read(), '');
+  }
+});
+
 test('CLI rejects invalid or duplicate notification priority before reading config or publishing', async () => {
   for (const flags of [
     ['--priority', '0'], ['--priority', '6'], ['--priority', '1.5'],
