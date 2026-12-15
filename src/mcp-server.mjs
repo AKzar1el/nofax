@@ -84,7 +84,23 @@ const NOTIFY_OUTPUT_SCHEMA = z.object({
 
 const GET_REQUEST_OUTPUT_SCHEMA = z.object({
   status: z.literal('ok').describe('The durable request was read successfully.'),
-  request: PUBLIC_REQUEST_SCHEMA.describe('Request metadata and optional terminal decision/text; metadataOnly omits decision and text. Secret response topics are omitted.')
+  request: PUBLIC_REQUEST_SCHEMA.describe('Request metadata and optional terminal decision/text; metadataOnly and handoff omit decision and text. Secret response topics are omitted.'),
+  handoff: z.object({
+    authorization: z.literal('none').describe('The receipt grants no authority.'),
+    cli: z.object({
+      command: z.literal('nofax').describe('Local CLI executable.'),
+      args: z.array(z.string()).length(5).describe('Exact arguments for guarded offline recovery.')
+    }).describe('Local CLI recovery call.'),
+    mcp: z.object({
+      name: z.literal('nofax_wait_for_response').describe('Local MCP recovery tool.'),
+      arguments: z.object({
+        requestId: OUTPUT_REQUEST_ID,
+        expectedKind: z.enum(['approval', 'choice', 'refinement']).describe('Original durable interaction kind.'),
+        localOnly: z.literal(true).describe('Recover without contacting ntfy.')
+      }).describe('Guarded offline recovery arguments.')
+    }).describe('Local MCP recovery call.'),
+    instruction: z.string().min(1).describe('Safety boundaries for using the receipt.')
+  }).optional().describe('Metadata-only handoff receipt when explicitly requested.')
 });
 
 const LIST_PENDING_OUTPUT_SCHEMA = z.object({
@@ -207,10 +223,11 @@ export function buildMcpServer({ handlers = createMcpToolHandlers() } = {}) {
     'nofax_get_request',
     {
       title: 'Get Nofax request',
-      description: 'Inspect metadata and terminal state for one known durable requestId without waiting. Use metadataOnly true to omit decisions and refinement text. A resolved status alone is never approval. Use nofax_wait_for_response when the caller must wait for a human decision, nofax_list_pending for unresolved IDs, or nofax_list_request_history to recover recent IDs after interruption. Secret response topics are never returned.',
+      description: 'Inspect metadata and terminal state for one known durable requestId without waiting. Use metadataOnly true to omit decisions and refinement text, or handoff true for metadata-only guarded offline recovery arguments. A resolved status alone is never approval. Use nofax_wait_for_response when the caller must wait for a human decision, nofax_list_pending for unresolved IDs, or nofax_list_request_history to recover recent IDs after interruption. Secret response topics are never returned.',
       inputSchema: z.object({
         requestId: z.string().min(24).max(84).describe('Durable Nofax request handle to inspect without exposing its secret response topic.'),
-        metadataOnly: z.boolean().optional().describe('When true, return only the request ID, kind, status and timestamps, never the decision or refinement text. Defaults to false for compatibility.')
+        metadataOnly: z.boolean().optional().describe('When true, return only the request ID, kind, status and timestamps, never the decision or refinement text. Defaults to false for compatibility.'),
+        handoff: z.boolean().optional().describe('When true, return metadata only plus guarded offline CLI and local MCP recovery arguments, never the decision or refinement text. Grants no authority.')
       }),
       outputSchema: GET_REQUEST_OUTPUT_SCHEMA,
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false }

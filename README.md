@@ -714,6 +714,19 @@ timestamps, without a decision, refinement text, transport call or state
 change. A resolved status is not approval. Omitting `metadataOnly` preserves
 the existing local terminal-result projection. The remote Worker is unchanged.
 
+For a cross-client recovery handoff, run `nofax request-status REQUEST_ID --handoff`
+or call local `nofax_get_request` with `{"requestId":"REQUEST_ID","handoff":true}`.
+Replace `REQUEST_ID` with the original handle. Both return metadata and the
+same `handoff` receipt with CLI `command`/`args`, local MCP `name`/`arguments`,
+and `authorization: "none"`. The generated calls always include the original
+kind and use offline recovery (`--local-only` / `localOnly: true`). Both clients
+must use the same local Nofax home. Match the ID to the original guarded action
+before using the receipt. Neither obtaining it nor a resolved status grants
+approval; pending means keep waiting. To collect an outstanding response, use
+the existing guarded wait without the offline flag, rather than resending the
+request. Handoff mode does not disclose decisions or refinement text, change
+state, contact ntfy, or extend the remote Worker.
+
 If the initial phone notification has an uncertain delivery outcome (for example, a network timeout after the request was saved), the local MCP request tool returns `status: "pending"`, `mustWait: true`, `deliveryStatus: "uncertain"`, and the original `requestId`. Use that exact ID with `nofax_wait_for_response`; do not automatically send a duplicate request. Uncertain delivery is not approval. Definitively rejected publications still return errors.
 
 ## Agent integrations
