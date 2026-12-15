@@ -196,9 +196,60 @@ describe("bounded remote Worker router", () => {
       const body = await response.text();
       expect(response.status, body).toBe(200);
       expect(body).toContain('"status":"sent"');
+      expect(body).toContain('"publication":"accepted"');
+      expect(body).toContain('"notificationDelivery":"not_tested"');
+      expect(body).toContain('"humanApproval":"not_tested"');
+      expect(body).toContain('"authorization":"none"');
       expect(payloads).toHaveLength(1);
       expect(payloads[0]).toMatchObject({ message: "Routine update", priority: 2 });
       expect(Object.hasOwn(payloads[0], "actions")).toBe(false);
+    } finally {
+      outbound.mockRestore();
+    }
+  });
+
+  it.each([
+    [429, "not_applied", "NOFAX_NTFY_PUBLISH_429"],
+    [503, "uncertain", "NOFAX_NTFY_PUBLISH_503"],
+    [0, "uncertain", "NOFAX_NTFY_PUBLISH_NETWORK"]
+  ])("reports an MCP publication failure without retrying (%s)", async (status, publication, errorCode) => {
+    const outbound = vi.spyOn(globalThis, "fetch").mockImplementation(async () => {
+      if (status === 0) throw new Error("synthetic private provider detail");
+      return new Response(JSON.stringify({ code: 42908, message: "synthetic private provider detail" }), {
+        status: Number(status), headers: { "retry-after": "12" }
+      });
+    });
+    try {
+      const response = await routeRequest(new Request("https://nofax.example/mcp", {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${env().NOFAX_REMOTE_KEY}`,
+          host: "nofax.example",
+          "content-type": "application/json",
+          accept: "application/json, text/event-stream"
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0", id: 2, method: "tools/call",
+          params: { name: "nofax_notify", arguments: { message: "Synthetic update" } }
+        })
+      }), env(), ctx);
+      const body = await response.text();
+      expect(response.status).toBe(200);
+      expect(body).toContain('"isError":true');
+      expect(body).toContain('"status":"failed"');
+      expect(body).toContain(`"publication":"${publication}"`);
+      expect(body).toContain(`"errorCode":"${errorCode}"`);
+      expect(body).toContain('"notificationDelivery":"not_tested"');
+      expect(body).toContain('"humanApproval":"not_tested"');
+      expect(body).toContain('"authorization":"none"');
+      if (status === 429) {
+        expect(body).toContain('"providerCode":42908');
+        expect(body).toContain('"retryAfterSeconds":12');
+      }
+      expect(body).not.toContain("synthetic private provider detail");
+      expect(body).not.toContain("Synthetic update");
+      expect(body).not.toContain(env().NTFY_TOPIC);
+      expect(outbound).toHaveBeenCalledTimes(1);
     } finally {
       outbound.mockRestore();
     }

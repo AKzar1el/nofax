@@ -1,7 +1,7 @@
 import { createMcpHandler, McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import type { Env } from "./env";
-import { createRemoteToolHandlers, type RemoteToolHandlers } from "./mcp-tools";
+import { createRemoteToolHandlers, RemoteNotificationPublicationError, type RemoteToolHandlers } from "./mcp-tools";
 import workerPackage from "../package.json";
 
 export const REMOTE_MCP_TOOL_NAMES = Object.freeze([
@@ -34,7 +34,19 @@ const REQUEST_OUTPUT_SCHEMA = z.object({
   text: z.string().min(1).max(2000).optional()
 });
 
-const NOTIFY_OUTPUT_SCHEMA = z.object({ status: z.literal("sent") });
+const NOTIFY_OUTPUT_SCHEMA = z.object({
+  status: z.enum(["sent", "failed"]),
+  publication: z.enum(["accepted", "not_applied", "uncertain", "unverified"]).describe("Endpoint publication outcome, not phone delivery. Do not automatically resend uncertain or unverified publications."),
+  notificationDelivery: z.literal("not_tested"),
+  humanApproval: z.literal("not_tested"),
+  authorization: z.literal("none"),
+  errorCode: z.string().regex(/^NOFAX_(?:NTFY_PUBLISH_(?:[1-5][0-9]{2}|NETWORK|TIMEOUT)|NOTIFICATION_PUBLICATION_UNVERIFIED)$/).optional(),
+  providerCode: z.number().int().min(100).max(999_999).optional(),
+  retryAfterSeconds: z.number().int().min(0).max(86_400).optional()
+}).refine(value => value.status === "sent"
+  ? value.publication === "accepted" && value.errorCode === undefined && value.providerCode === undefined && value.retryAfterSeconds === undefined
+  : value.publication !== "accepted" && value.errorCode !== undefined
+);
 const GET_REQUEST_OUTPUT_SCHEMA = z.object({
   status: z.literal("ok"),
   request: REQUEST_OUTPUT_SCHEMA
@@ -63,7 +75,14 @@ export function buildRemoteMcpServer({ handlers }: { handlers: RemoteToolHandler
       outputSchema: NOTIFY_OUTPUT_SCHEMA,
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true }
     },
-    async (args) => result(await handlers.notify(args))
+    async (args) => {
+      try {
+        return result(await handlers.notify(args));
+      } catch (error) {
+        if (!(error instanceof RemoteNotificationPublicationError)) throw error;
+        return { ...result(error.receipt), isError: true };
+      }
+    }
   );
 
   server.registerTool(

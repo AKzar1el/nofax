@@ -914,6 +914,12 @@ historical row exists. Use the local CLI/stdio MCP for actual phone approvals.
 Remote `nofax_notify` supports the same optional integer `priority` (1-5)
 as local MCP notifications, with the existing default of 4. For routine
 updates, use e.g. `{"message":"Build finished","priority":2}`.
+
+Remote MCP also returns the publication receipt fields from local MCP,
+including `authorization: "none"`. A provider acceptance does not verify
+phone delivery. Failed publications remain MCP tool errors; do not retry an
+uncertain or unverified outcome automatically. See [remote MCP details](docs/remote-mcp.md)
+for the bounded provider quota diagnostics and receipt contract.
 Notification delivery never authorizes an action.
 
 Deploy from `worker/`:

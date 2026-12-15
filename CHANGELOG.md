@@ -6,6 +6,8 @@ All notable changes to Nofax will be documented here.
 
 ### Added
 
+- Remote MCP `nofax_notify` now returns a non-authorizing publication receipt matching the local interfaces, with bounded anonymous-provider quota diagnostics and explicit uncertain outcomes. Remote mode remains one-way notification plus read-only inspection.
+
 - Local MCP `nofax_notify` exposes the same secret-free publication receipt as the CLI, preserving `status: sent` on endpoint acceptance and MCP tool-error semantics on failure. Phone delivery and authorization remain unverified and none, respectively.
 
 - Local `nofax notify --json` and `nofax test --json` expose a secret-free one-way publication receipt, distinguishing endpoint acceptance, definite rejection and uncertain outcomes without claiming phone delivery or human approval. Existing text output and exit behavior remain unchanged.

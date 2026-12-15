@@ -1,5 +1,5 @@
 import type { Env } from "./env";
-import { publishNotification, validateNotificationPriority } from "./ntfy";
+import { NtfyPublicationError, publishNotification, validateNotificationPriority } from "./ntfy";
 import { boundText } from "./protocol";
 import type { StoredRequest } from "./request-store";
 
@@ -13,6 +13,35 @@ type Overrides = {
   publishNotificationImpl?: typeof publishNotification;
   nowImpl?: () => number;
 };
+
+const nonAuthorizingReceipt = {
+  notificationDelivery: "not_tested", humanApproval: "not_tested", authorization: "none"
+} as const;
+
+export class RemoteNotificationPublicationError extends Error {
+  readonly receipt: {
+    status: "failed";
+    publication: "not_applied" | "uncertain" | "unverified";
+    notificationDelivery: "not_tested";
+    humanApproval: "not_tested";
+    authorization: "none";
+    errorCode: string;
+    providerCode?: number;
+    retryAfterSeconds?: number;
+  };
+
+  constructor(error: unknown) {
+    const known = error instanceof NtfyPublicationError;
+    const errorCode = known ? error.errorCode : "NOFAX_NOTIFICATION_PUBLICATION_UNVERIFIED";
+    super(errorCode);
+    this.receipt = {
+      status: "failed", publication: known ? error.publication : "unverified",
+      ...nonAuthorizingReceipt, errorCode,
+      ...(known && error.providerCode !== undefined ? { providerCode: error.providerCode } : {}),
+      ...(known && error.retryAfterSeconds !== undefined ? { retryAfterSeconds: error.retryAfterSeconds } : {})
+    };
+  }
+}
 
 function defaultStore(env: Env): StoreLike {
   return env.REQUESTS.getByName("default") as unknown as StoreLike;
@@ -53,11 +82,19 @@ export function createRemoteToolHandlers(env: Env, _origin: string, overrides: O
       if (priority !== undefined) validateNotificationPriority(priority);
       const safeTitle = boundText(title, 120, "TITLE");
       const safeMessage = boundText(message, 2200, "MESSAGE");
-      await deps.publishNotification({
-        env, title: safeTitle, message: safeMessage,
-        ...(priority === undefined ? {} : { priority })
-      });
-      return { status: "sent" as const };
+      try {
+        await deps.publishNotification({
+          env, title: safeTitle, message: safeMessage,
+          ...(priority === undefined ? {} : { priority })
+        });
+      } catch (error) {
+        // Retain bounded preflight diagnostics; never echo arbitrary transport errors.
+        if (error instanceof Error && /^NOFAX_NTFY_(?:TOPIC_REQUIRED|TOPIC_INVALID|SERVER_INVALID|AUTH_TOKEN_INVALID|PUBLISH_TIMEOUT_INVALID)$/.test(error.message)) {
+          throw error;
+        }
+        throw new RemoteNotificationPublicationError(error);
+      }
+      return { status: "sent" as const, publication: "accepted" as const, ...nonAuthorizingReceipt };
     },
 
     async getRequest({ requestId }: { requestId: string }) {
