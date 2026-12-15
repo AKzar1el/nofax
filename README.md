@@ -1048,6 +1048,16 @@ or HTTP transport fail before publishing or persisting a new pending approval.
 Do **not** put the token in `config.json`, Git, command arguments or logs.
 `nofax config` does not print the environment token.
 
+Run `nofax doctor --publish-auth` from the intended local process environment
+to check the token format and HTTPS requirement without publishing. This mode
+returns exit code 0 only when the local configuration is valid and the token
+passes the publication preconditions (`publishAuth.status: "syntax_valid"`).
+Missing or invalid tokens return exit code 1 with a redacted diagnostic;
+invalid local configuration leaves this stage `not_tested`. The default
+`nofax doctor` remains suitable for anonymous publishing. Neither command
+reveals the token, topic or server, checks server-side authentication or
+permissions, sends a notification, or verifies a human response.
+
 This does **not** authenticate the phone's HTTP action callbacks or the
 temporary response-topic polling endpoint. Keep response-topic callbacks
 reachable using the standard NoFax workflow; server-wide access rules that

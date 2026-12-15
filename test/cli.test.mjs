@@ -36,6 +36,99 @@ test('doctor checks local setup without exposing capabilities or sending notific
   assert.doesNotMatch(stdout.read(), /private-notification/);
 });
 
+test('doctor publish-auth checks the real local publishing preconditions without side effects', async () => {
+  const topic = 'nofax_abcdefghijklmnopqrstuvwxyzABCDEF';
+  const validToken = 'tk_SYNTHETIC_0123456789';
+  const invalidToken = 'SYNTHETIC invalid token';
+  const https = 'https://private-notification.example.invalid';
+  const http = 'http://127.0.0.1:3456';
+  for (const [server, token, code, status, errorCode] of [
+    [https, validToken, 0, 'syntax_valid'],
+    [https, undefined, 1, 'not_configured'],
+    [https, '', 1, 'invalid', 'NOFAX_NTFY_AUTH_TOKEN_INVALID'],
+    [https, invalidToken, 1, 'invalid', 'NOFAX_NTFY_AUTH_TOKEN_INVALID'],
+    [http, validToken, 1, 'invalid', 'NOFAX_NTFY_AUTH_REQUIRES_HTTPS']
+  ]) {
+    const stdout = capture();
+    const stderr = capture();
+    let effects = 0;
+    const noEffect = async () => { effects += 1; throw new Error('MUST_NOT_SEND'); };
+    assert.equal(await runCli(['doctor', '--publish-auth'], {
+      env: token === undefined ? {} : { NOFAX_NTFY_TOKEN: token }, stdout, stderr,
+      loadConfigImpl: async () => ({ version: 1, server, topic, timeoutSeconds: 30 }),
+      initConfigImpl: noEffect, sendNotificationImpl: noEffect,
+      requestApprovalImpl: noEffect, requestRefinementImpl: noEffect
+    }), code);
+    const report = JSON.parse(stdout.read());
+    assert.equal(report.localConfig, 'valid');
+    assert.deepEqual(report.publishAuth, { status, ...(errorCode ? { errorCode } : {}) });
+    assert.equal(report.serverAuthentication, 'not_tested');
+    assert.equal(report.notificationDelivery, 'not_tested');
+    assert.equal(report.humanApproval, 'not_tested');
+    assert.equal(effects, 0);
+    assert.equal(stderr.read(), '');
+    assert.doesNotMatch(stdout.read(), /SYNTHETIC|private-notification|127\.0\.0\.1|abcdefghijklmnopqrstuvwxyzABCDEF/);
+  }
+});
+
+test('doctor publish-auth checks the executable process environment and preserves disposable config', async (t) => {
+  const home = await mkdtemp(join(tmpdir(), 'nofax-doctor-publish-auth-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const path = join(home, 'config.json');
+  const original = JSON.stringify({
+    version: 1, server: 'https://private-notification.example.invalid',
+    topic: 'nofax_abcdefghijklmnopqrstuvwxyzABCDEF', timeoutSeconds: 30
+  });
+  await writeFile(path, original);
+  const cli = fileURLToPath(new URL('../bin/nofax.mjs', import.meta.url));
+  for (const [token, code, status] of [
+    ['tk_SYNTHETIC_0123456789', 0, 'syntax_valid'],
+    ['SYNTHETIC invalid token', 1, 'invalid']
+  ]) {
+    const result = spawnSync(process.execPath, [cli, 'doctor', '--publish-auth'], {
+      env: { ...process.env, NOFAX_HOME: home, NOFAX_NTFY_TOKEN: token },
+      encoding: 'utf8', timeout: 10000, windowsHide: true
+    });
+    assert.ifError(result.error);
+    assert.equal(result.status, code, result.stderr);
+    assert.equal(result.stderr, '');
+    const report = JSON.parse(result.stdout);
+    assert.equal(report.publishAuth.status, status);
+    assert.equal(report.serverAuthentication, 'not_tested');
+    assert.equal(report.notificationDelivery, 'not_tested');
+    assert.equal(report.humanApproval, 'not_tested');
+    assert.doesNotMatch(result.stdout, /SYNTHETIC|private-notification|abcdefghijklmnopqrstuvwxyzABCDEF/);
+  }
+  assert.equal(await readFile(path, 'utf8'), original);
+  assert.deepEqual(await readdir(home), ['config.json']);
+});
+
+test('doctor publish-auth preserves config recovery guidance and does not check invalid setup', async () => {
+  const stdout = capture();
+  const stderr = capture();
+  assert.equal(await runCli(['doctor', '--publish-auth'], {
+    env: { NOFAX_NTFY_TOKEN: 'tk_SYNTHETIC_0123456789' }, stdout, stderr,
+    loadConfigImpl: async () => { throw new Error('NOFAX_NOT_INITIALIZED'); }
+  }), 1);
+  assert.deepEqual(JSON.parse(stdout.read()), {
+    localConfig: 'not_initialized', publishAuth: { status: 'not_tested' },
+    serverAuthentication: 'not_tested', notificationDelivery: 'not_tested',
+    humanApproval: 'not_tested', nextStep: 'nofax init'
+  });
+  assert.equal(stderr.read(), '');
+});
+
+test('doctor publish-auth rejects duplicate flags and extraneous arguments', async () => {
+  for (const args of [['doctor', '--publish-auth', '--publish-auth'], ['doctor', '--publish-auth', 'unexpected'], ['notify', '--publish-auth']]) {
+    let reads = 0;
+    assert.equal(await runCli(args, {
+      stdout: capture(), stderr: capture(),
+      loadConfigImpl: async () => { reads += 1; throw new Error('MUST_NOT_READ'); }
+    }), 1);
+    assert.equal(reads, 0);
+  }
+});
+
 test('doctor reports uninitialized local setup without creating any files', async (t) => {
   const home = await mkdtemp(join(tmpdir(), 'nofax-doctor-missing-'));
   t.after(() => rm(home, { recursive: true, force: true }));

@@ -299,6 +299,21 @@ function publishAuthorization(server, token) {
   return `Bearer ${token}`;
 }
 
+// Reuse the publication preconditions without returning a credential or
+// attempting to authenticate against the server.
+export function inspectPublishAuthorization(server, token) {
+  try {
+    return { status: publishAuthorization(server, token) === null ? 'not_configured' : 'syntax_valid' };
+  } catch (error) {
+    const code = error?.message;
+    return {
+      status: 'invalid',
+      errorCode: ['NOFAX_NTFY_AUTH_TOKEN_INVALID', 'NOFAX_NTFY_AUTH_SERVER_INVALID',
+        'NOFAX_NTFY_AUTH_REQUIRES_HTTPS'].includes(code) ? code : 'NOFAX_NTFY_AUTH_UNAVAILABLE'
+    };
+  }
+}
+
 function releaseResponseBody(response) {
   try {
     // Start disposal without allowing a slow cleanup to delay an approval result.
