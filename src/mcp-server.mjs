@@ -76,7 +76,7 @@ const NOTIFY_OUTPUT_SCHEMA = z.object({
   notificationDelivery: z.literal('not_tested').describe('Phone receipt or display was not verified.'),
   humanApproval: z.literal('not_tested').describe('A one-way notification does not request or verify human approval.'),
   authorization: z.literal('none').describe('No decision authority is granted.'),
-  errorCode: z.string().regex(/^NOFAX_(?:NTFY_PUBLISH_(?:[1-5][0-9]{2}|NETWORK|TIMEOUT)|NOTIFICATION_PUBLICATION_UNVERIFIED)$/).optional().describe('Bounded publication error code, without private provider details.')
+  errorCode: z.string().regex(/^NOFAX_(?:NTFY_PUBLISH_(?:[1-5][0-9]{2}|NETWORK|TIMEOUT)|NTFY_AUTH_(?:TOKEN_INVALID|SERVER_INVALID|REQUIRES_HTTPS)|NOTIFICATION_PUBLICATION_UNVERIFIED)$/).optional().describe('Bounded publication error code, without private provider details.')
 }).refine(value => value.status === 'sent'
   ? value.publication === 'accepted' && value.errorCode === undefined
   : value.publication !== 'accepted' && value.errorCode !== undefined

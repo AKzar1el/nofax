@@ -54,6 +54,8 @@ All notable changes to Nofax will be documented here.
 
 ### Fixed
 
+- Local CLI and MCP one-way publication receipts classify authenticated publishing preflight rejection as `not_applied` with a bounded setup error code, without attempting a POST or implying phone delivery or approval.
+
 - The Codex MCP registration preview specifies a 300-second tool timeout, leaving headroom for the default 240-second Nofax human-response wait. The offline check reports missing or different timeouts without changing native settings.
 
 - Reject fixed choices that differ only by emoji presentation selectors, which can appear identical on phones, without changing valid emoji labels or decision values.

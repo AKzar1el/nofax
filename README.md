@@ -367,7 +367,11 @@ it. Both `notificationDelivery` and `humanApproval` remain `not_tested`, and
 `authorization` is always `none`. A provider rejection known not to have applied
 returns `publication: "not_applied"`; ambiguous transport outcomes return
 `publication: "uncertain"`, and unclassified failures return `"unverified"`.
-These publication failures exit 1 with a bounded error code and no provider
+Authenticated publication preflight failures (invalid token or missing HTTPS)
+also return `not_applied` with a bounded `NOFAX_NTFY_AUTH_*` error code:
+no POST was attempted. Use `nofax doctor --publish-auth` to diagnose the
+local setup; this does not verify server authentication. These publication
+failures exit 1 with a bounded error code and no provider
 message, notification contents or capabilities. Do not automatically resend an
 uncertain or unverified publication; check the provider/device first and honor
 any rate limit or cooldown. Argument and configuration errors before publication
@@ -656,6 +660,8 @@ return `status: "failed"` as an MCP tool error, with a bounded `errorCode` and
 `publication` of `not_applied`, `uncertain`, or `unverified`. Do not automatically
 resend uncertain or unverified publications; check the provider/device first.
 The receipt contains no notification contents, private topics, or capabilities.
+Local authenticated publication preflight errors also report `not_applied`
+with a bounded authentication setup error code, without attempting a POST.
 
 Interactive requests return a durable request ID. `nofax_wait_for_response` performs a bounded wait; callers must repeat the wait while the request remains pending rather than infer approval.
 
