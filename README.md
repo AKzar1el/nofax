@@ -520,12 +520,13 @@ VS Code can register Nofax in its user-profile MCP configuration. Open the Comma
 
 Merge the `nofax` entry with any existing servers rather than replacing them. Review VS Code's normal server-trust prompt before starting it; MCP registration does not install separate permission hooks.
 
-To preview the JSON entry for a manual VS Code, Gemini CLI, Claude Code, or Pi registration, run:
+To preview the JSON entry for a manual VS Code, Gemini CLI, Claude Code, Claude Desktop, or Pi registration, run:
 
 ```bash
 nofax mcp-config vscode
 nofax mcp-config gemini
 nofax mcp-config claude-code
+nofax mcp-config claude-desktop
 nofax mcp-config pi
 ```
 
@@ -584,6 +585,8 @@ In PowerShell:
 Get-Content -Raw -Encoding utf8 mcp.json | nofax mcp-config vscode --check
 ```
 
+For Claude Desktop manual registration, generate and check the entry as
+described in the [desktop setup guide](docs/desktop-extension.md#manual-stdio-registration-alternative).
 Use the corresponding client name and settings file for Gemini or Pi. For
 Claude Code, use `cat .mcp.json | nofax mcp-config claude-code --check`
 (or `Get-Content -Raw -Encoding utf8 .mcp.json | nofax mcp-config claude-code --check`
@@ -618,7 +621,7 @@ and malformed input is still rejected without revealing its contents.
 
 For other stdio MCP clients, set the command to `npx` with arguments `["-y", "nofax", "mcp"]`. The final `mcp` argument is required: running `npx -y nofax` without it prints the CLI usage and exits instead of starting a server. On Windows, use `npx.cmd` when a PowerShell script-execution policy prevents the `.ps1` shim from running. Complete the Quick start configuration before using notification or approval tools.
 
-If you already installed and qualified Nofax locally, all five preview and
+If you already installed and qualified Nofax locally, all six preview and
 check targets also support `--installed` (command `nofax`, arguments `["mcp"]`)
 or `--nofax-cmd` (the Windows `nofax.cmd` shim). This avoids an `npx` package
 resolution step when the MCP client starts. For example:

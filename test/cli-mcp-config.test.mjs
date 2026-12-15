@@ -31,6 +31,7 @@ const clients = [
   ['vscode', 'servers', { type: 'stdio', ...launch }],
   ['gemini', 'mcpServers', launch],
   ['claude-code', 'mcpServers', { type: 'stdio', ...launch }],
+  ['claude-desktop', 'mcpServers', launch],
   ['pi', 'mcpServers', { ...launch, timeout: 300 }]
 ];
 
@@ -323,7 +324,7 @@ test('real CLI previews and checks piped settings before Nofax is initialized', 
   });
   const help = invoke(['--help']);
   assert.equal(help.status, 0);
-  assert.match(help.stdout, /mcp-config <vscode\|gemini\|claude-code\|pi\|codex>/);
+  assert.match(help.stdout, /mcp-config <vscode\|gemini\|claude-code\|claude-desktop\|pi\|codex>/);
   assert.match(help.stdout, /\[--check \[--explain\]\]/);
   assert.match(help.stdout, /\[--npx-cmd\|--installed\|--nofax-cmd\]/);
   const preview = invoke(['mcp-config', 'vscode']);
@@ -343,6 +344,16 @@ test('real CLI previews and checks piped settings before Nofax is initialized', 
   const claudeCheck = invoke(['mcp-config', 'claude-code', '--check'], claudePreview.stdout);
   assert.equal(claudeCheck.status, 0);
   assert.equal(JSON.parse(claudeCheck.stdout).authorization, 'none');
+  for (const [flag, executable] of [['--installed', 'nofax'], ['--nofax-cmd', 'nofax.cmd']]) {
+    const desktop = invoke(['mcp-config', 'claude-desktop', flag]);
+    assert.equal(desktop.status, 0, desktop.stderr);
+    assert.deepEqual(JSON.parse(desktop.stdout), { mcpServers: { nofax: { command: executable, args: ['mcp'] } } });
+    const desktopCheck = invoke(['mcp-config', 'claude-desktop', flag, '--check', '--explain'], desktop.stdout);
+    assert.equal(desktopCheck.status, 0, desktopCheck.stderr);
+    assert.deepEqual(JSON.parse(desktopCheck.stdout), {
+      settingsCheck: 'matches_preview', authorization: 'none', registration: 'matches', reasons: []
+    });
+  }
   const codexPreview = invoke(['mcp-config', 'codex']);
   assert.equal(codexPreview.status, 0);
   assert.match(codexPreview.stdout, /^\[mcp_servers\.nofax\]/);

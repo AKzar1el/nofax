@@ -6,6 +6,8 @@ All notable changes to Nofax will be documented here.
 
 ### Added
 
+- Local `nofax mcp-config claude-desktop` previews and checks manual stdio registration, including installed npm launchers and redacted mismatch explanations. It does not install an extension, change client configuration, establish a native connection, or grant authorization.
+
 - Local CLI `request-history --time-field resolved` and local MCP history `timeField: "resolved"` recover older requests by the time they were answered, with optional UTC bounds and newest-resolution ordering. The metadata-only view grants no approval and does not change request state or contact ntfy.
 
 - `nofax doctor --publish-auth` checks the intended local process's publishing token format and HTTPS requirement offline, without exposing credentials or claiming server authentication, notification delivery, or human approval. The default configuration-only doctor remains unchanged.
