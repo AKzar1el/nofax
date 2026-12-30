@@ -13,6 +13,10 @@ No Nofax account. No paid model API. No inbound port on your machine. MIT licens
 
 > **Distribution:** Nofax's local npm package, desktop extension, and optional self-hosted Cloudflare Worker are separate distribution paths. See [GitHub Releases](https://github.com/AKzar1el/nofax/releases) for published local versions. The remote Worker must be configured and deployed separately; a local release does not deploy it.
 
+**Start here:** [Install and test locally](#quick-start) · [MCP configuration](#mcp) · [Agent integrations](#agent-integrations) · [Optional Worker](#optional-remote-cloudflare-worker) · [Security model](#security-model).
+
+[![npm version](https://img.shields.io/npm/v/nofax.svg)](https://www.npmjs.com/package/nofax) identifies the published local CLI package. The source branch can contain newer changes; use [release notes](CHANGELOG.md) for the corresponding version.
+
 ## Why Nofax
 
 Agent workflows increasingly need a clean answer to one question: **when automation reaches a human decision boundary, how does it ask without pretending that silence means approval?**
