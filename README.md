@@ -4,6 +4,7 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Node.js >=20](https://img.shields.io/badge/node-%3E%3D20-339933?logo=node.js&logoColor=white)](package.json)
 [![MCP](https://img.shields.io/badge/MCP-compatible-6f42c1)](https://modelcontextprotocol.io/)
+[![npm version](https://img.shields.io/npm/v/nofax.svg)](https://www.npmjs.com/package/nofax)
 
 **Human-in-the-loop approvals and notifications for AI coding agents, without running a Nofax SaaS.**
 
@@ -12,6 +13,10 @@ Nofax is a small open-source bridge between an agent and a human. Local mode can
 No Nofax account. No paid model API. No inbound port on your machine. MIT licensed.
 
 > **Distribution:** Nofax's local npm package, desktop extension, and optional self-hosted Cloudflare Worker are separate distribution paths. See [GitHub Releases](https://github.com/AKzar1el/nofax/releases) for published local versions. The remote Worker must be configured and deployed separately; a local release does not deploy it.
+
+**Start here:** [Install and test locally](#quick-start) · [MCP configuration](#mcp) · [Agent integrations](#agent-integrations) · [Optional Worker](#optional-remote-cloudflare-worker) · [Security model](#security-model).
+
+The npm version badge identifies the published local CLI package. The source branch can contain newer changes; use [release notes](CHANGELOG.md) for the corresponding version.
 
 ## Why Nofax
 
